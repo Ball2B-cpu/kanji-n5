@@ -57,7 +57,7 @@
   #sheet-bg { position: absolute; inset: 0; background: rgba(40,30,60,.28); }
   #sheet {
     position: absolute; left: 0; right: 0; bottom: 0;
-    background: #fff; border-radius: 26px 26px 0 0; padding: 20px 22px 26px;
+    background: #fff; border-radius: 26px 26px 0 0; padding: 20px 22px 26px; max-height: 92%; overflow-y: auto;
     box-shadow: 0 -12px 40px -18px rgba(90,70,150,.5);
   }
   .row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #f4eefb; }
@@ -67,6 +67,12 @@
   .sw::after { content:''; position:absolute; top:3px; left:3px; width:21px; height:21px; border-radius:50%; background:#fff; transition:left .2s; box-shadow:0 2px 4px rgba(0,0,0,.2); }
   .sw.on::after { left: 22px; }
   input[type=range] { accent-color: #7c6bd6; }
+  #dlg { position: absolute; inset: 0; z-index: 70; display: none; align-items: center; justify-content: center; padding: 24px; background: rgba(40,30,60,.38); }
+  #dlg.on { display: flex; }
+  #dlg-box { width: 100%; max-width: 340px; background: #fff; border-radius: 24px; padding: 22px 20px 20px; box-shadow: 0 24px 60px -20px rgba(60,40,110,.6); }
+  #toast { position: absolute; left: 20px; right: 20px; bottom: 28px; z-index: 80; display: none; background: #443c54; color: #fff; font-size: 14px; line-height: 1.6; padding: 12px 16px; border-radius: 14px; pointer-events: none; }
+  ruby rt { font-size: .5em; font-weight: 500; color: #6b6480; user-select: none; -webkit-user-select: none; }
+  ruby { ruby-align: center; }
 </style>
 </head>
 <body>
@@ -93,13 +99,24 @@
         <div style="display:flex;justify-content:space-between;"><div style="font-size:14px;font-weight:600;color:#443c54;">จำนวนคำต่อรอบ</div><div id="ssize-val" style="font-size:13px;font-weight:700;color:#7c6bd6;">20</div></div>
         <input id="ssize" type="range" min="5" max="40" step="5" style="width:100%;margin-top:10px;">
       </div>
-      <button id="sheet-close" style="width:100%;border:none;background:#f2eefb;color:#7c6bd6;font-size:15px;font-weight:700;padding:14px;border-radius:16px;margin-top:16px;cursor:pointer;">เสร็จสิ้น</button>
+      <div class="row" style="display:block;">
+        <div style="display:flex;justify-content:space-between;"><div style="font-size:14px;font-weight:600;color:#443c54;">คำใหม่ต่อวัน</div><div id="newday-val" style="font-size:13px;font-weight:700;color:#7c6bd6;">10</div></div>
+        <input id="newday" type="range" min="0" max="30" step="5" style="width:100%;margin-top:10px;">
+      </div>
+      <button id="sheet-about" style="width:100%;border:none;background:none;color:#7c6bd6;font-size:14px;font-weight:600;min-height:44px;text-align:left;cursor:pointer;">ที่มาของข้อมูล ›</button>
+      <button id="sheet-close" style="width:100%;border:none;background:#f2eefb;color:#7c6bd6;font-size:15px;font-weight:700;padding:14px;border-radius:16px;margin-top:8px;cursor:pointer;">เสร็จสิ้น</button>
     </div>
   </div>
+  <div id="dlg"><div id="dlg-box"></div></div>
+  <div id="toast" role="status"></div>
 </div>
 
 <script src="./words.js"></script>
 <script src="./questions.js"></script>
+<script src="./questions2.js"></script>
+<script src="./questions3.js"></script>
+<script src="./furigana.js"></script>
+<script src="./guide.js"></script>
 <script>
 (function () {
   "use strict";
@@ -114,19 +131,191 @@
   const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
   // ---------- persistence ----------
-  const K = { srs:'jpfc_srs_v1', streak:'jpfc_streak_v1', lastday:'jpfc_lastday_v1', settings:'jpfc_settings_v1' };
+  const K = { srs:'jpfc_srs_v1', streak:'jpfc_streak_v1', lastday:'jpfc_lastday_v1', settings:'jpfc_settings_v1',
+    srs2:'jpfc_srs_v2', newday:'jpfc_newday_v1', mistakes:'jpfc_mistakes_v1', stats:'jpfc_stats_v1', seen:'jpfc_seen_v1', lessons:'jpfc_lessons_v1',
+    real:'jpfc_real_score_v1', mock:'jpfc_mock_active', mhist:'jpfc_mock_history', mlast:'jpfc_mock_last', used:'jpfc_mock_used' };
   function load(k, def) { try { const v = JSON.parse(localStorage.getItem(k)); return v==null?def:v; } catch(e){ return def; } }
-  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+  let saveWarned = false, toastTimer = null;
+  function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; clearTimeout(toastTimer); toastTimer=setTimeout(()=>{ t.style.display='none'; },5000); }
+  function save(k, v) {
+    try { localStorage.setItem(k, JSON.stringify(v)); return true; }
+    catch(e){ if(!saveWarned){ saveWarned=true; toast('บันทึกความคืบหน้าไม่ได้ พื้นที่อาจเต็มหรือเบราว์เซอร์อยู่ในโหมดส่วนตัว ถ้าปิดแอพ ข้อมูลรอบนี้จะหาย'); } return false; }
+  }
+  function dropKey(k) { try { localStorage.removeItem(k); } catch(e){} }
 
-  const settings = Object.assign({ showRomaji:true, autoplay:false, ttsRate:0.9, sessionSize:20 }, load(K.settings, {}));
-  let srs = load(K.srs, null);
-  if (!srs || typeof srs !== 'object') { srs = { 0:5, 1:5, 6:5, 3:3, 5:3, 2:2 }; } // first-run seed
+  // ==LOGIC== pure functions only (no DOM / localStorage) — extracted by the node tests
+  function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+  // local calendar day as an integer (rolls over at local midnight, not UTC)
+  function localDay(t){ const d=t==null?new Date():new Date(t); return Math.round(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5); }
+
+  // ---- spaced repetition: card = {b:box 1..6, due:local day, n:reviews, l:lapses} ----
+  const INTERVALS = [1,3,7,14,30,60];          // days until next review, by box after a correct answer
+  const wordKey = w => w.k+'|'+w.h;
+  const V1_SEED = {0:5,1:5,6:5,3:3,5:3,2:2};   // fake first-run data written by the old version
+  function migrateSrs(v1, words, today){       // v1: word index -> box 1..5, without dates
+    const out={}; if(!v1 || typeof v1!=='object') return out;
+    const ks=Object.keys(v1);
+    if(ks.length===Object.keys(V1_SEED).length && ks.every(k=>v1[k]===V1_SEED[k])) return out;
+    const by={};
+    ks.forEach(k=>{ const w=words[k], b=Math.min(5,Math.floor(+v1[k])||0); if(w && b>=1) (by[b]=by[b]||[]).push(w); });
+    Object.keys(by).forEach(b=>{ // spread each box over its own interval, at most ~20 cards a day per box
+      const span=Math.max(2, INTERVALS[b-1], Math.ceil(by[b].length/20));
+      by[b].forEach((w,j)=>{ out[wordKey(w)]={ b:+b, due:today+j%span, n:1, l:0 }; });
+    });
+    return out;
+  }
+  function gradeCard(c, known, today){
+    if(!c) return { b:1, due:today+1, n:1, l:known?0:1 };
+    if(!known) return { b:Math.max(1,c.b-2), due:today+1, n:c.n+1, l:c.l+1 };
+    if(c.due>today) return { b:c.b, due:c.due, n:c.n+1, l:c.l };   // early review never promotes
+    const b=Math.min(6,c.b+1);
+    return { b, due:today+INTERVALS[b-1], n:c.n+1, l:c.l };
+  }
+  // items: word indexes; cardOf(i) -> card or undefined. Due first, then new up to newLeft, capped at size.
+  function buildSession(items, cardOf, today, newLeft, size){
+    const due=items.filter(i=>{ const c=cardOf(i); return c && c.due<=today; })
+      .sort((x,y)=>{ const a=cardOf(x), b=cardOf(y); return a.due-b.due || b.l-a.l; });
+    const fresh=items.filter(i=>!cardOf(i)).slice(0, Math.max(0,newLeft));
+    return due.concat(fresh).slice(0,size);
+  }
+  function buildEarly(items, cardOf, today, size){
+    return items.filter(i=>{ const c=cardOf(i); return c && c.due>today; })
+      .sort((x,y)=>{ const a=cardOf(x), b=cardOf(y); return a.due-b.due || b.l-a.l; }).slice(0,size);
+  }
+  // lastDay: local day of the last finished session (null = never)
+  function nextStreak(streak, lastDay, today){ if(lastDay==null) return 1; const d=today-lastDay; return d<=0?Math.max(1,streak):d===1?streak+1:1; }
+  function shownStreak(streak, lastDay, today){ return lastDay==null || today-lastDay>1 ? 0 : streak; }
+
+  // ---- question types, keys as in guide.js; n = items in a full mock test ----
+  const TYPES = [
+    { key:'kanji-read',      part:1, n:7, jp:'漢字読み',       th:'อ่านคันจิ' },
+    { key:'orthography',     part:1, n:5, jp:'表記',           th:'เลือกตัวเขียน' },
+    { key:'context',         part:1, n:6, jp:'文脈規定',       th:'เติมคำศัพท์' },
+    { key:'paraphrase',      part:1, n:3, jp:'言い換え類義',   th:'หาคำที่ความหมายใกล้กัน' },
+    { key:'grammar',         part:2, n:9, jp:'文法形式の判断', th:'เติมไวยากรณ์' },
+    { key:'order',           part:2, n:4, jp:'文の組み立て',   th:'เรียงประโยค (ข้อดาว ★)' },
+    { key:'text-grammar',    part:2, n:4, jp:'文章の文法',     th:'เติมคำในเนื้อเรื่อง', group:true },
+    { key:'reading',         part:2, n:2, jp:'内容理解（短文）', th:'อ่านเรื่องสั้น' },
+    { key:'reading-mid',     part:2, n:2, jp:'内容理解（中文）', th:'อ่านเรื่องยาวขึ้น', group:true },
+    { key:'reading-info',    part:2, n:1, jp:'情報検索',       th:'หาข้อมูลจากประกาศ' },
+    { key:'listening-task',  part:3, n:7, jp:'課題理解',       th:'ฟังแล้วบอกว่าต้องทำอะไรต่อ' },
+    { key:'listening-point', part:3, n:6, jp:'ポイント理解',   th:'ฟังจับจุดเดียว' },
+    { key:'utterance',       part:3, n:5, jp:'発話表現',       th:'เลือกคำพูดให้เข้ากับสถานการณ์' },
+    { key:'response',        part:3, n:6, jp:'即時応答',       th:'ฟังแล้วตอบทันที' },
+  ];
+  function typeKey(q){ return q.type==='listening' ? 'listening-'+(q.sub==='point'?'point':'task') : q.type; }
+  function validQ(q){ return !!(q && q.id && Array.isArray(q.choices) && q.choices.length>1 && q.a>=0 && q.a<q.choices.length); }
+
+  // questions in units that must stay together (same group, in `no` order); ungrouped = unit of one
+  function toUnits(pool){
+    const m={}, out=[];
+    pool.forEach(q=>{ const g=q.group?'g:'+q.group:'q:'+q.id; if(!m[g]){ m[g]=[]; out.push(m[g]); } m[g].push(q); });
+    out.forEach(u=>u.sort((a,b)=>(a.no||0)-(b.no||0)));
+    return out;
+  }
+  // pick n questions of one type: never-used first, then least recently used
+  function pickType(pool, t, used){
+    const age={}; used.forEach((id,i)=>{ age[id]=i+1; });
+    const units=shuffle(toUnits(pool)).map(u=>({ u, age:Math.max.apply(null,u.map(q=>age[q.id]||0)), full:(!t.group||u.length>=t.n)?0:1, warm:u.some(q=>q.warm)?1:0 }))
+      .sort((a,b)=>a.full-b.full || a.warm-b.warm || a.age-b.age);
+    const out=[];
+    for(const x of units){ if(out.length>=t.n) break; x.u.slice(0,t.n-out.length).forEach(q=>out.push(q)); }
+    return out;
+  }
+  // -> { paper: [{id, o:choice order}] }
+  function composeMock(bank, papers, used){
+    const out={}, taken={};
+    papers.forEach(p=>{ out[p]=[];
+      TYPES.filter(t=>t.part===p).forEach(t=>{
+        // a listening item without `sub` may serve as either kind
+        const pool=bank.filter(q=>!taken[q.id] && (typeKey(q)===t.key || (q.type==='listening' && !q.sub && t.key==='listening-point')));
+        pickType(pool,t,used).forEach(q=>{ taken[q.id]=1; out[p].push({ id:q.id, o:shuffle(q.choices.map((_,i)=>i)) }); });
+      });
+    });
+    return out;
+  }
+  // stored {id,o} -> question with choices in the stored order (null if the question no longer exists)
+  function hydrateQ(byId, it){
+    const q=byId[it.id]; if(!q) return null;
+    const ok=Array.isArray(it.o) && it.o.length===q.choices.length && it.o.slice().sort((a,b)=>a-b).every((v,i)=>v===i);
+    const o=ok?it.o:q.choices.map((_,i)=>i);
+    return Object.assign({},q,{ choices:o.map(i=>q.choices[i]), a:o.indexOf(q.a) });
+  }
+
+  // ---- drill by type: unseen easy->hard, then previously wrong, then least recently seen ----
+  function difficulty(u){ // unit -> [text length, distinct kanji]
+    const s=u.map((q,i)=>(i?'':(q.passage||''))+(q.script||'')+(q.q||'')).join('').replace(/\s/g,'');
+    return [s.length, new Set(s.match(/[一-龯々]/g)||[]).size];
+  }
+  function pickDrill(pool, seen, mistakes, n){
+    const units=toUnits(pool).map(u=>{ const at=Math.min.apply(null,u.map(q=>seen[q.id]||0)); // 0 = part of the unit is still unseen
+      return { u, d:difficulty(u), at, rank:at===0?0:u.some(q=>mistakeActive(mistakes[q.id]))?1:2 }; });
+    units.sort((a,b)=>a.rank-b.rank || (a.rank===0 ? a.d[0]-b.d[0]||a.d[1]-b.d[1] : a.at-b.at));
+    const out=[]; // never split a group: a unit that would overflow is skipped
+    units.forEach(x=>{ if(!out.length || out.length+x.u.length<=n) x.u.forEach(q=>out.push(q)); });
+    return out;
+  }
+
+  // ---- mistakes: {wrong, right, last, first, lastSel}; resolved after 2 correct in a row on different days ----
+  function updateMistake(m, ok, selText, now){
+    if(ok){
+      if(!m) return null;
+      // while right>=1 the previous answer was correct, so m.last is the time of that correct answer
+      const right=(m.right>=1 && localDay(m.last)===localDay(now)) ? m.right : m.right+1;
+      return Object.assign({},m,{ right, last:now });
+    }
+    return { wrong:(m?m.wrong:0)+1, right:0, last:now, first:m?m.first:now, lastSel:selText||'' };
+  }
+  function mistakeActive(m){ return !!m && m.right<2; }
+
+  // ---- score estimate: average of type accuracies weighted by the number of items in the mock ----
+  const PASS = { total:80, lang:38, listen:19 };
+  function accOf(a){ return a && a.length ? a.reduce((s,v)=>s+v,0)/a.length : null; }
+  function sectionEst(stats, parts, max){
+    let s=0,w=0,types=0,all=0;
+    TYPES.forEach(t=>{ if(parts.indexOf(t.part)<0) return; all++; const a=accOf(stats[t.key]); if(a==null) return; types++; s+=a*t.n; w+=t.n; });
+    return { val:w?Math.round(s/w*max):null, types, all };
+  }
+  // next type to practise: first untouched in guide order, then the weakest
+  function suggestType(keys, stats, except){
+    const ks=keys.filter(k=>k!==except), fresh=ks.find(k=>!(stats[k]||[]).length);
+    return fresh || ks.slice().sort((a,b)=>accOf(stats[a])-accOf(stats[b]))[0] || null;
+  }
+
+  // ---- listening audio: [{text,pitch} | {pause:ms}] ----
+  const SPEAKER = /^([MFＭＦmf])\s*[:：]\s*(.*)$/;
+  function scriptLines(script){
+    return (script||'').split('\n').map(s=>s.trim()).filter(Boolean).map(line=>{
+      const m=SPEAKER.exec(line);
+      if(m){ const sp=m[1].toUpperCase(); return { text:m[2], pitch:(sp==='M'||sp==='Ｍ')?0.7:1.4 }; }
+      return { text:line, pitch:1.0 };
+    });
+  }
+  function listenItems(q){
+    const lines=scriptLines(q.script);
+    if(q.type==='utterance' || q.type==='response'){
+      const pitch = q.type!=='response' ? 1.0 : lines[0] && lines[0].pitch>1 ? 0.7 : 1.4; // the reply comes from the other speaker
+      const out=lines.concat([{pause:900}]);
+      q.choices.forEach((c,i)=>{ out.push({ text:['いち','に','さん','よん'][i]||String(i+1), pitch:1.0 }, { text:c, pitch }, {pause:500}); });
+      return out;
+    }
+    const ask={ text:q.q, pitch:1.0 };
+    return [ask,{pause:1200}].concat(lines,[{pause:900},ask]);
+  }
+  // longest time to wait for speechSynthesis onend before moving on anyway
+  function ttsWaitMs(text, rate){ return 3000 + Math.round(text.length*380/(rate||1)); }
+  // ==/LOGIC==
+
+  const settings = Object.assign({ showRomaji:true, autoplay:false, ttsRate:0.9, sessionSize:20, newPerDay:10, dir:'jp-th' }, load(K.settings, {}));
+  let srs = load(K.srs2, null);
+  if (!srs || typeof srs !== 'object') { srs = migrateSrs(load(K.srs, null), WORDS, localDay()); save(K.srs2, srs); } // v1 is left untouched
   let streak = load(K.streak, 0);
 
   // ---------- app state ----------
   const st = {
     screen:'home', deckId:null,
-    queue:[], pos:0, revealed:false,
+    queue:[], pos:0, revealed:false, // queue: {i:word index, retry:repeat of a card missed this session}
+    redo:false,                      // extra round of just-missed words: does not touch the schedule
     results:{ known:[], unknown:[] },
     session:{ learned:0, known:0, unknown:0, unknownList:[] },
   };
@@ -144,7 +333,7 @@
     opts = opts || {};
     try {
       if (!window.speechSynthesis) return;
-      speechSynthesis.cancel();
+      cancelSeq();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'ja-JP';
       u.rate = opts.rate != null ? opts.rate : settings.ttsRate;
@@ -155,44 +344,50 @@
   }
 
   // ---------- SRS helpers ----------
-  const box = i => srs[i] || 0;
-  const isMastered = i => box(i) >= 5;
+  const card = i => srs[wordKey(WORDS[i])];
+  const isMastered = i => { const c=card(i); return !!c && c.b>=5; };
   function deckItems(deck){ const out=[]; WORDS.forEach((w,i)=>{ if(deck.belongs(w)) out.push(i); }); return out; }
-  function deckStats(deck){ const it=deckItems(deck); return { total:it.length, mastered:it.filter(isMastered).length }; }
-
-  function shuffle(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+  function deckStats(deck){ const it=deckItems(deck), today=localDay(); return { total:it.length, mastered:it.filter(isMastered).length,
+    due:it.filter(i=>{ const c=card(i); return c && c.due<=today; }).length, fresh:Math.min(newLeft(), it.filter(i=>!card(i)).length) }; }
+  // new words started today, counted across all decks
+  function newLeft(){ const d=load(K.newday,null); return Math.max(0, settings.newPerDay-(d && d.day===localDay() ? d.n : 0)); }
+  function countNew(){ const today=localDay(), d=load(K.newday,null); save(K.newday, { day:today, n:(d && d.day===today ? d.n : 0)+1 }); }
+  function lastStudyDay(){ const s=load(K.lastday,null), t=s?new Date(s).getTime():NaN; return isNaN(t)?null:localDay(t); }
 
   // ---------- navigation / session ----------
   function go(screen){ st.screen = screen; render(); }
 
   function startDeck(deckId){
     const deck = DECKS.find(d=>d.id===deckId); if(!deck) return;
-    let items = deckItems(deck);
-    // prioritise least-known (due first): sort by box asc, random tiebreak, then cap to sessionSize
-    items = items.map(i=>({i, b:box(i), r:Math.random()}))
-                 .sort((a,b)=> a.b-b.b || a.r-b.r)
-                 .slice(0, Math.min(settings.sessionSize, items.length))
-                 .map(o=>o.i);
-    shuffle(items);
+    st.deckId=deckId;
+    startWords(buildSession(deckItems(deck), card, localDay(), newLeft(), settings.sessionSize));
+  }
+  function startEarly(){
+    const deck = DECKS.find(d=>d.id===st.deckId); if(!deck) return;
+    startWords(buildEarly(deckItems(deck), card, localDay(), settings.sessionSize));
+  }
+  function startWords(items, redo){
+    if(!items.length){ go('study-empty'); return; }
     exiting=false; curDx=0;
-    st.deckId=deckId; st.queue=items; st.pos=0; st.results={known:[],unknown:[]}; st.revealed=false;
+    st.queue=items.map(i=>({ i, retry:false })); st.pos=0; st.results={known:[],unknown:[]}; st.revealed=false; st.redo=!!redo;
     go('study');
     resetCard(true);
   }
+  function setDir(d){ settings.dir=d; save(K.settings,settings); st.revealed=false; render(); }
 
-  function reveal(){ st.revealed = true; render(); }
+  function reveal(){ st.revealed = true; render(); if(settings.autoplay && settings.dir==='th-jp') speak(curWord().k); }
 
   function commit(known){
-    const idx = st.queue[st.pos];
-    const cur = box(idx);
-    srs[idx] = known ? Math.min(5, cur+1) : Math.max(1, cur-1);
-    (known ? st.results.known : st.results.unknown).push(idx);
-    save(K.srs, srs);
+    const cur = st.queue[st.pos], idx = cur.i, key = wordKey(WORDS[idx]);
+    if (!cur.retry){ // only the first answer in a session moves the schedule
+      if (!st.redo){ if(!srs[key]) countNew(); srs[key] = gradeCard(srs[key], known, localDay()); save(K.srs2, srs); }
+      (known ? st.results.known : st.results.unknown).push(idx);
+    }
+    if (!known) st.queue.splice(Math.min(st.queue.length, st.pos+4), 0, { i:idx, retry:true }); // see it again soon
     const next = st.pos + 1;
     if (next >= st.queue.length){
-      const today = new Date().toDateString();
-      if (load(K.lastday,null) !== today){ streak = streak + 1; save(K.lastday, today); save(K.streak, streak); }
-      st.session = { learned:st.queue.length, known:st.results.known.length, unknown:st.results.unknown.length, unknownList:st.results.unknown.slice() };
+      streak = nextStreak(streak, lastStudyDay(), localDay()); save(K.lastday, new Date().toDateString()); save(K.streak, streak);
+      st.session = { learned:st.results.known.length+st.results.unknown.length, known:st.results.known.length, unknown:st.results.unknown.length, unknownList:st.results.unknown.slice() };
       exiting=false;
       go('summary');
     } else {
@@ -205,13 +400,11 @@
   function reviewAgain(){
     const q = st.session.unknownList.slice();
     if (!q.length){ go('home'); return; }
-    shuffle(q); exiting=false;
-    st.queue=q; st.pos=0; st.results={known:[],unknown:[]}; st.revealed=false;
-    go('study'); resetCard(true);
+    startWords(shuffle(q), true); // already due again tomorrow, so this round is only practice
   }
 
   // ---------- swipe mechanics ----------
-  function curWord(){ return WORDS[st.queue[st.pos]] || WORDS[0]; }
+  function curWord(){ return WORDS[(st.queue[st.pos]||{}).i] || WORDS[0]; }
   function cardEl(){ return $('card'); }
   function applyDrag(dx,dy){
     const c=cardEl(); if(!c) return;
@@ -225,7 +418,7 @@
     if(c){ c.style.transition='none'; c.style.transform='translate(0,0) rotate(0deg)'; c.style.opacity='1'; c.scrollTop=0;
       requestAnimationFrame(()=>{ const cc=cardEl(); if(cc) cc.style.transition='transform .28s ease, opacity .28s ease'; }); }
     const like=$('like'), nope=$('nope'); if(like) like.style.opacity='0'; if(nope) nope.style.opacity='0';
-    if(settings.autoplay && autoplay){ const w=curWord(); if(w) setTimeout(()=>speak(w.k),220); }
+    if(settings.autoplay && autoplay && settings.dir!=='th-jp'){ const w=curWord(); if(w) setTimeout(()=>speak(w.k),220); }
   }
   function fly(known){
     if(exiting || !st.revealed) return; exiting=true;   // rating gated on reveal
@@ -256,14 +449,17 @@
     $('sw-autoplay').classList.toggle('on', settings.autoplay);
     $('rate').value = settings.ttsRate; $('rate-val').textContent = settings.ttsRate.toFixed(2).replace(/0$/,'')+'×';
     $('ssize').value = settings.sessionSize; $('ssize-val').textContent = settings.sessionSize;
+    $('newday').value = settings.newPerDay; $('newday-val').textContent = settings.newPerDay;
     $('sheet-wrap').classList.add('on');
   }
-  function closeSheet(){ $('sheet-wrap').classList.remove('on'); }
+  function closeSheet(){ $('sheet-wrap').classList.remove('on'); if(st.screen==='home') render(); }
   $('sheet-bg').onclick = closeSheet; $('sheet-close').onclick = closeSheet;
   $('sw-romaji').onclick = function(){ settings.showRomaji=!settings.showRomaji; this.classList.toggle('on',settings.showRomaji); save(K.settings,settings); if(st.screen==='study') render(); };
   $('sw-autoplay').onclick = function(){ settings.autoplay=!settings.autoplay; this.classList.toggle('on',settings.autoplay); save(K.settings,settings); };
   $('rate').oninput = function(){ settings.ttsRate=parseFloat(this.value); $('rate-val').textContent=settings.ttsRate.toFixed(2).replace(/0$/,'')+'×'; save(K.settings,settings); };
   $('ssize').oninput = function(){ settings.sessionSize=parseInt(this.value,10); $('ssize-val').textContent=settings.sessionSize; save(K.settings,settings); };
+  $('newday').oninput = function(){ settings.newPerDay=parseInt(this.value,10); $('newday-val').textContent=settings.newPerDay; save(K.settings,settings); };
+  $('sheet-about').onclick = function(){ closeSheet(); go('about'); };
 
   // ---------- icons ----------
   const spk = (s)=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M18.5 5.5a9 9 0 0 1 0 13"></path></svg>`;
@@ -274,13 +470,23 @@
     const mastered = WORDS.filter((w,i)=>isMastered(i)).length;
     const pct = total ? Math.round(mastered/total*100) : 0;
     const ring = CIRC*(1 - (total?mastered/total:0));
+    const n5=deckStats(DECKS[0]), days=shownStreak(streak,lastStudyDay(),localDay()), hint=nextType();
+    const mockBar = mk ? `<button id="mock-resume" style="cursor:pointer;width:100%;min-height:56px;border:2px solid #ffd1e0;background:#fff7fa;border-radius:18px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;text-align:left;">
+        <span><span style="display:block;font-size:14px;font-weight:700;color:#443c54;">ข้อสอบจำลองทำค้างอยู่</span><span style="font-size:12px;color:#6b6480;">${paperName(curP())}${mk.phase==='run'?' · เหลือ <b id="mock-timer">'+fmtTime(mk.deadline-Date.now())+'</b>':' · ยังไม่เริ่ม'}</span></span>
+        <span style="font-size:14px;font-weight:700;color:#e8557f;white-space:nowrap;">ทำต่อ ›</span></button>` : '';
+    const stat=(v,l,bg,c)=>`<div style="flex:1;background:${bg};border-radius:14px;padding:9px 6px;text-align:center;"><div style="font-size:20px;font-weight:800;color:${c};">${v}</div><div style="font-size:12px;color:#6b6480;font-weight:600;">${l}</div></div>`;
+    const tile=(id,ic,bg,c,t,d)=>`<div id="${id}" style="cursor:pointer;background:#fff;border:1px solid #f1ebfb;border-radius:20px;padding:16px;box-shadow:0 8px 20px -16px rgba(124,107,214,.5);">
+          <div style="width:40px;height:40px;border-radius:13px;background:${bg};color:${c};display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:10px;">${ic}</div>
+          <div style="font-size:14px;font-weight:700;color:#443c54;">${t}</div>
+          <div style="font-size:12px;color:#6b6480;margin-top:2px;">${d}</div>
+        </div>`;
     const deckRows = DECKS.map(d=>{
       const s=deckStats(d); const p=s.total?Math.round(s.mastered/s.total*100):0;
       return `<div class="deck-row" data-deck="${d.id}" style="cursor:pointer;background:#fff;border:1px solid #f1ebfb;border-radius:20px;padding:14px;display:flex;align-items:center;gap:14px;margin-bottom:12px;box-shadow:0 8px 20px -16px rgba(124,107,214,.5);">
         <div style="width:50px;height:50px;border-radius:15px;background:${d.soft};color:${d.color};display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:900;flex-shrink:0;">${d.glyph}</div>
         <div style="flex:1;min-width:0;">
           <div style="font-size:15px;font-weight:700;color:#443c54;">${d.name}</div>
-          <div style="font-size:11px;color:#a79fb6;margin:3px 0 7px;">จำได้ ${s.mastered} / ${s.total} คำ</div>
+          <div style="font-size:12px;color:#6b6480;margin:3px 0 7px;">จำได้ ${s.mastered} / ${s.total} คำ · ถึงกำหนด ${s.due}</div>
           <div style="height:6px;background:#f2eefb;border-radius:4px;overflow:hidden;"><div style="height:100%;width:${p}%;background:${d.color};border-radius:4px;transition:width .4s ease;"></div></div>
         </div>
         <div style="color:#cfc7e0;font-size:22px;font-weight:700;">›</div>
@@ -296,7 +502,9 @@
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
         </div>
       </div>
-      <div style="background:#fff;border-radius:28px;padding:24px;box-shadow:0 14px 30px -18px rgba(124,107,214,.45);border:1px solid #f1ebfb;display:flex;align-items:center;gap:20px;margin-bottom:18px;">
+      ${mockBar}
+      <div style="background:#fff;border-radius:28px;padding:20px;box-shadow:0 14px 30px -18px rgba(124,107,214,.45);border:1px solid #f1ebfb;margin-bottom:18px;">
+      <div style="display:flex;align-items:center;gap:20px;margin-bottom:16px;">
         <div style="position:relative;width:104px;height:104px;flex-shrink:0;">
           <svg viewBox="0 0 128 128" width="104" height="104">
             <circle cx="64" cy="64" r="52" fill="none" stroke="#f0ebfa" stroke-width="13"></circle>
@@ -304,38 +512,26 @@
           </svg>
           <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;">
             <span style="font-size:26px;font-weight:900;color:#443c54;line-height:1;">${pct}<span style="font-size:13px;">%</span></span>
-            <span style="font-size:10px;color:#a79fb6;margin-top:2px;">จำได้แล้ว</span>
+            <span style="font-size:12px;color:#6b6480;margin-top:2px;">จำได้แล้ว</span>
           </div>
         </div>
-        <div style="flex:1;">
-          <div style="font-size:14px;color:#6b6480;font-weight:500;margin-bottom:12px;">คุณจำได้แล้ว <b style="color:#7c6bd6;">${mastered}</b> จาก ${total} คำ</div>
-          <div style="display:flex;gap:10px;">
-            <div style="flex:1;background:#fff2f6;border-radius:14px;padding:8px 10px;">
-              <div style="font-size:19px;font-weight:800;color:#ff6f9c;">${streak}</div>
-              <div style="font-size:10px;color:#c99;font-weight:600;">วันต่อเนื่อง</div>
-            </div>
-            <div style="flex:1;background:#eefaf4;border-radius:14px;padding:8px 10px;">
-              <div style="font-size:19px;font-weight:800;color:#34b183;">${total-mastered}</div>
-              <div style="font-size:10px;color:#7dbfa4;font-weight:600;">รอทบทวน</div>
-            </div>
-          </div>
-        </div>
+        <div style="flex:1;font-size:14px;color:#6b6480;font-weight:500;line-height:1.7;">คุณจำได้แล้ว <b style="color:#7c6bd6;">${mastered}</b> จาก ${total} คำ</div>
+      </div>
+      <div style="display:flex;gap:8px;">${stat(n5.due,'ถึงกำหนดวันนี้','#fff2f6','#e8557f')}${stat(n5.fresh,'คำใหม่วันนี้','#eefaf4','#2a9a70')}${stat(days,'วันต่อเนื่อง','#f2eefb','#7c6bd6')}</div>
       </div>
       <div id="cta" style="cursor:pointer;background:linear-gradient(135deg,#8a76e8,#b58fe6);border-radius:22px;padding:18px 22px;display:flex;align-items:center;justify-content:space-between;box-shadow:0 16px 28px -14px rgba(138,118,232,.75);margin-bottom:14px;">
-        <div><div style="font-size:17px;font-weight:700;color:#fff;">เริ่มเรียนวันนี้</div><div style="font-size:12px;color:#ece4ff;">ปัดการ์ดเพื่อทบทวนคำศัพท์</div></div>
+        <div><div style="font-size:17px;font-weight:700;color:#fff;">เริ่มเรียนวันนี้</div><div style="font-size:12px;color:#fff;">${n5.due+n5.fresh?`คำศัพท์ N5 · ทวน ${n5.due} + คำใหม่ ${n5.fresh}`:'คำศัพท์ N5 วันนี้ครบแล้ว ทวนล่วงหน้าได้'}</div></div>
         <div style="width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-size:20px;color:#fff;">→</div>
       </div>
-      <div style="display:flex;gap:12px;margin-bottom:26px;">
-        <div id="nav-exam" style="cursor:pointer;flex:1;background:#fff;border:1px solid #f1ebfb;border-radius:20px;padding:16px;box-shadow:0 8px 20px -16px rgba(124,107,214,.5);">
-          <div style="width:40px;height:40px;border-radius:13px;background:#f2eefb;color:#7c6bd6;display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:10px;">📝</div>
-          <div style="font-size:14px;font-weight:700;color:#443c54;">ข้อสอบ JLPT</div>
-          <div style="font-size:11px;color:#a79fb6;margin-top:2px;">วัดระดับแบบจับเวลา</div>
-        </div>
-        <div id="nav-shadow" style="cursor:pointer;flex:1;background:#fff;border:1px solid #f1ebfb;border-radius:20px;padding:16px;box-shadow:0 8px 20px -16px rgba(124,107,214,.5);">
-          <div style="width:40px;height:40px;border-radius:13px;background:#eafaf3;color:#34b183;display:flex;align-items:center;justify-content:center;font-size:20px;margin-bottom:10px;">🎙</div>
-          <div style="font-size:14px;font-weight:700;color:#443c54;">ชาโดวิง</div>
-          <div style="font-size:11px;color:#a79fb6;margin-top:2px;">ฝึกออกเสียงตามเจ้าของภาษา</div>
-        </div>
+      <button id="nav-drill" style="cursor:pointer;width:100%;text-align:left;background:#fff;border:2px solid #d9ccff;border-radius:20px;padding:16px;display:flex;align-items:center;gap:14px;margin-bottom:12px;box-shadow:0 8px 20px -16px rgba(124,107,214,.5);">
+        <span style="width:46px;height:46px;border-radius:14px;background:#f2eefb;display:flex;align-items:center;justify-content:center;font-size:23px;flex-shrink:0;">🎯</span>
+        <span style="flex:1;min-width:0;"><span style="display:block;font-size:16px;font-weight:700;color:#443c54;">ฝึกทีละแบบโจทย์</span><span style="font-size:12px;color:#6b6480;">${hint?'ต่อไป: '+TYPE_BY[hint].th:'ดูวิธีทำ แล้วฝึกแบบไม่จับเวลา'}</span></span>
+        <span style="color:#a79fb6;font-size:22px;font-weight:700;">›</span></button>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:26px;">
+        ${tile('nav-exam','📝','#f2eefb','#7c6bd6','ข้อสอบ JLPT','จำลองสอบจริงและแบบสั้น')}
+        ${tile('nav-notebook','📕','#fff1f5','#e8557f','สมุดข้อผิด',activeMistakes().length+' ข้อที่ต้องแก้')}
+        ${tile('nav-weak','📊','#fff7e8','#8a6410','อ่อนเรื่องไหน','เทียบกับเกณฑ์ขั้นต่ำ')}
+        ${tile('nav-shadow','🎙','#eafaf3','#34b183','ชาโดวิง','ฝึกออกเสียงตามเจ้าของภาษา')}
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
         <span style="font-size:16px;font-weight:700;color:#443c54;">ชุดคำศัพท์</span>
@@ -355,7 +551,7 @@
           <div style="font-size:19px;font-weight:800;color:#443c54;">${d.name}</div>
           <div style="font-size:12px;color:#7a7290;margin:4px 0 16px;">${d.desc}</div>
           <div style="display:flex;align-items:center;justify-content:space-between;">
-            <div style="font-size:12px;color:#6b6480;font-weight:600;">จำได้ ${s.mastered} / ${s.total} คำ</div>
+            <div style="font-size:12px;color:#6b6480;font-weight:600;line-height:1.6;">จำได้ ${s.mastered} / ${s.total} คำ<br>ถึงกำหนด ${s.due} · คำใหม่ ${s.fresh}</div>
             <div style="background:#fff;color:${d.color};font-size:13px;font-weight:700;padding:7px 16px;border-radius:20px;box-shadow:0 6px 14px -8px rgba(0,0,0,.25);">เริ่มเรียน →</div>
           </div>
           <div style="height:7px;background:rgba(255,255,255,.6);border-radius:5px;overflow:hidden;margin-top:12px;"><div style="height:100%;width:${p}%;background:${d.color};border-radius:5px;transition:width .4s ease;"></div></div>
@@ -367,7 +563,8 @@
         <div id="back" style="cursor:pointer;width:38px;height:38px;border-radius:12px;background:#fff;border:1px solid #f0eafa;display:flex;align-items:center;justify-content:center;font-size:18px;color:#7c6bd6;">‹</div>
         <div style="font-size:20px;font-weight:700;color:#443c54;">เลือกชุดคำศัพท์</div>
       </div>
-      <div style="font-size:13px;color:#a79fb6;margin:0 0 20px 52px;">เลือกชุดที่อยากทบทวนวันนี้</div>
+      <div style="font-size:13px;color:#a79fb6;margin:0 0 16px 52px;">เลือกชุดที่อยากทบทวนวันนี้</div>
+      <div style="display:flex;gap:8px;margin-bottom:18px;">${[['jp-th','ญี่ปุ่น → ไทย'],['th-jp','ไทย → ญี่ปุ่น']].map(([d,t])=>`<button class="dir-opt" data-d="${d}" style="cursor:pointer;border:none;flex:1;min-height:44px;border-radius:14px;font-size:14px;font-weight:700;background:${settings.dir===d?'#7c6bd6':'#f2eefb'};color:${settings.dir===d?'#fff':'#7c6bd6'};">${t}</button>`).join('')}</div>
       ${cards}
     </div>`;
   }
@@ -380,6 +577,7 @@
     const qlen = st.queue.length || 1;
     const prog = Math.round(st.pos/qlen*100);
     const ksz = kanjiSize(w.k);
+    const thFront = settings.dir==='th-jp' && !rev; // Thai prompt: nothing Japanese may show before the reveal
     // revealed-only blocks
     const readingBlock = rev ? `
             <div style="margin-top:12px;font-size:22px;color:#6b6480;font-weight:500;">${esc(w.h)}</div>
@@ -401,21 +599,22 @@
         <button id="btn-know" style="cursor:pointer;border:none;width:62px;height:62px;border-radius:50%;background:#fff;box-shadow:0 10px 22px -12px rgba(52,177,131,.7);display:flex;align-items:center;justify-content:center;font-size:26px;color:#34b183;">✓</button>
       </div>
       <div style="text-align:center;font-size:11px;color:#c3bcd4;margin-top:10px;">ปัดขวา = รู้แล้ว · ปัดซ้าย = ยังไม่รู้</div>` : `
-      <div style="display:flex;gap:10px;margin-bottom:12px;">
+      ${thFront?'':`<div style="display:flex;gap:10px;margin-bottom:12px;">
         <button id="spk-word" style="cursor:pointer;border:none;flex:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#f0ebfb;color:#7c6bd6;font-size:14px;font-weight:700;padding:13px;border-radius:16px;">${spk(18)} ฟังคำ</button>
         <button id="spk-sent" style="cursor:pointer;border:none;flex:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#eafaf3;color:#34b183;font-size:14px;font-weight:700;padding:13px;border-radius:16px;">${spk(18)} ฟังประโยค</button>
-      </div>
+      </div>`}
       <button id="reveal" style="cursor:pointer;width:100%;border:none;background:linear-gradient(135deg,#8a76e8,#b58fe6);color:#fff;font-size:16px;font-weight:700;padding:16px;border-radius:18px;box-shadow:0 14px 26px -14px rgba(138,118,232,.75);">เฉลยคำตอบ</button>
-      <div style="text-align:center;font-size:11px;color:#c3bcd4;margin-top:10px;">นึกคำอ่านและคำแปลในใจ แล้วกดเฉลย</div>`;
+      <div style="text-align:center;font-size:11px;color:#c3bcd4;margin-top:10px;">${thFront?'นึกคำญี่ปุ่นและคำอ่านในใจ แล้วกดเฉลย':'นึกคำอ่านและคำแปลในใจ แล้วกดเฉลย'}</div>`;
     return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;padding:40px 20px 22px;">
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
         <div id="close" style="cursor:pointer;width:34px;height:34px;border-radius:11px;background:#fff;border:1px solid #f0eafa;display:flex;align-items:center;justify-content:center;font-size:16px;color:#8a83a0;">✕</div>
         <div style="flex:1;height:8px;background:#efeafa;border-radius:5px;overflow:hidden;"><div style="height:100%;width:${prog}%;background:linear-gradient(90deg,#8a76e8,#b58fe6);border-radius:5px;transition:width .3s ease;"></div></div>
         <div style="font-size:13px;font-weight:700;color:#7c6bd6;min-width:40px;text-align:right;">${Math.min(st.pos+1,qlen)}/${qlen}</div>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:14px;">
-        <div style="flex:1;text-align:center;font-size:11px;color:#34b183;font-weight:700;background:#eefaf4;border-radius:10px;padding:5px;">รู้แล้ว ${st.results.known.length}</div>
-        <div style="flex:1;text-align:center;font-size:11px;color:#ff6f9c;font-weight:700;background:#fff1f5;border-radius:10px;padding:5px;">ยังไม่รู้ ${st.results.unknown.length}</div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+        <div style="flex:1;text-align:center;font-size:12px;color:#2a9a70;font-weight:700;background:#eefaf4;border-radius:10px;padding:5px;">รู้แล้ว ${st.results.known.length}</div>
+        <div style="flex:1;text-align:center;font-size:12px;color:#e8557f;font-weight:700;background:#fff1f5;border-radius:10px;padding:5px;">ยังไม่รู้ ${st.results.unknown.length}</div>
+        <button id="dir-sw" aria-label="สลับทิศการทวน" style="cursor:pointer;border:none;flex:1.4;min-height:44px;font-size:12px;color:#7c6bd6;font-weight:700;background:#f2eefb;border-radius:12px;">⇄ ${settings.dir==='th-jp'?'ไทย → ญี่ปุ่น':'ญี่ปุ่น → ไทย'}</button>
       </div>
       <div style="position:relative;flex:1;margin-bottom:16px;">
         <div style="position:absolute;left:14px;right:14px;top:22px;bottom:-2px;background:#fff;border-radius:30px;opacity:.5;box-shadow:0 10px 24px -18px rgba(124,107,214,.5);"></div>
@@ -426,17 +625,30 @@
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:11px;font-weight:700;color:#7c6bd6;background:#efeafa;padding:3px 10px;border-radius:20px;">${esc(w.lv)}</span>
             <span style="font-size:11px;font-weight:600;color:#a79fb6;background:#f6f3fc;padding:3px 10px;border-radius:20px;">${esc(w.pos)}</span>
-          </div>
+            ${st.queue[st.pos]&&st.queue[st.pos].retry?'<span style="font-size:12px;font-weight:700;color:#e8557f;background:#fff1f5;padding:3px 10px;border-radius:20px;">ทวนซ้ำ</span>':''}
+          </div>${thFront?`
+          <div style="text-align:center;padding:52px 0 20px;"><div style="font-size:13px;color:#6b6480;margin-bottom:10px;">ภาษาญี่ปุ่นพูดว่าอะไร</div><div style="font-size:30px;font-weight:700;color:#3a3350;line-height:1.5;">${esc(w.th)}</div></div>`:`
           <div style="text-align:center;padding:14px 0 4px;">
             <div style="font-size:${ksz}px;font-weight:700;color:#3a3350;line-height:1.1;white-space:nowrap;font-family:'Zen Maru Gothic','Noto Sans JP',sans-serif;">${esc(w.k)}</div>${readingBlock}
           </div>${meaningBlock}
           <div style="border-top:1px dashed #ece6f7;padding-top:14px;margin-top:${rev?'14px':'10px'};">
             <span style="display:inline-block;font-size:12px;font-weight:700;color:#34b183;background:#eafaf3;padding:4px 11px;border-radius:20px;margin-bottom:10px;">ประโยคตัวอย่าง</span>
             <div style="font-size:20px;font-weight:500;color:#3a3350;line-height:1.5;font-family:'Zen Maru Gothic','Noto Sans JP',sans-serif;">${esc(w.ej)}</div>${sentReveal}
-          </div>
+          </div>`}
         </div>
       </div>
       ${bottom}
+    </div>`;
+  }
+
+  function viewStudyEmpty(){
+    const deck=DECKS.find(d=>d.id===st.deckId)||DECKS[0], known=deckItems(deck).some(card);
+    return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:40px 22px;text-align:center;">
+      <div style="font-size:56px;">${known?'🌙':'🌱'}</div>
+      <div style="font-size:22px;font-weight:800;color:#443c54;margin:12px 0 6px;">${known?'วันนี้ครบแล้ว':'ยังไม่มีคำให้ทวน'}</div>
+      <div style="font-size:14px;color:#6b6480;line-height:1.8;margin-bottom:24px;">${known?'ไม่มีคำถึงกำหนด และเรียนคำใหม่ครบจำนวนของวันนี้แล้ว พรุ่งนี้กลับมาใหม่ หรือทวนล่วงหน้าก็ได้ ทวนล่วงหน้าแล้วตอบถูกจะไม่เลื่อนกำหนดเดิม':'วันนี้เรียนคำใหม่ครบจำนวนแล้ว เพิ่มได้ที่ "คำใหม่ต่อวัน" ในหน้าตั้งค่า'}</div>
+      ${known?`<button id="se-early" style="${BTN_MAIN}margin-bottom:10px;">ทวนล่วงหน้า</button>`:''}
+      <button id="se-home" style="${BTN_SOFT}">กลับหน้าแรก</button>
     </div>`;
   }
 
@@ -470,7 +682,7 @@
         <div style="flex:1;background:#fff1f5;border-radius:18px;padding:14px;"><div style="font-size:26px;font-weight:800;color:#ff6f9c;">${s.unknown}</div><div style="font-size:12px;color:#d99;font-weight:600;">ต้องทบทวน</div></div>
       </div>
       ${reviewBlock}
-      <button id="again" style="cursor:pointer;width:100%;border:none;background:linear-gradient(135deg,#8a76e8,#b58fe6);color:#fff;font-size:16px;font-weight:700;padding:16px;border-radius:20px;box-shadow:0 14px 26px -14px rgba(138,118,232,.75);margin-bottom:12px;">ทบทวนคำที่ยังไม่รู้อีกครั้ง</button>
+      ${s.unknown?`<button id="again" style="cursor:pointer;width:100%;border:none;background:linear-gradient(135deg,#8a76e8,#b58fe6);color:#fff;font-size:16px;font-weight:700;padding:16px;border-radius:20px;box-shadow:0 14px 26px -14px rgba(138,118,232,.75);margin-bottom:12px;">ทบทวนคำที่ยังไม่รู้อีกครั้ง</button>`:''}
       <button id="finish" style="cursor:pointer;width:100%;border:none;background:#f2eefb;color:#7c6bd6;font-size:15px;font-weight:700;padding:15px;border-radius:20px;">กลับหน้าแรก</button>
     </div>`;
   }
@@ -478,22 +690,33 @@
   // ============================================================
   //  Sequential TTS (listening dialogues / compare playback)
   // ============================================================
-  let seqTimer = null;
-  function cancelSeq(){ if(seqTimer){ clearTimeout(seqTimer); seqTimer=null; } try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){} }
-  function speakSeq(items, rate){
-    if(!window.speechSynthesis) return; cancelSeq();
+  let seqTimer = null, seqDog = null, seqTok = 0, seqUtter = null; // seqTok: a new number makes older chains stop
+  function cancelSeq(){ seqTok++; clearTimeout(seqTimer); clearTimeout(seqDog); try{ if(window.speechSynthesis) speechSynthesis.cancel(); }catch(e){} }
+  function speakSeq(items, rate, done){ // items: {text,pitch} or {pause:ms}
+    cancelSeq(); const tok=seqTok; rate=rate||0.9;
     let i=0;
     (function next(){
-      if(i>=items.length) return;
+      if(tok!==seqTok) return;
+      if(i>=items.length){ if(done) done(); return; }
       const it=items[i++];
+      if(it.pause || !window.speechSynthesis){ seqTimer=setTimeout(next, it.pause||0); return; }
+      let over=false, extended=false;
+      const wait=ttsWaitMs(it.text,rate);
+      const adv=()=>{ if(over || tok!==seqTok) return; over=true; clearTimeout(seqDog); seqTimer=setTimeout(next,350); };
+      const dog=()=>{ // onend never came: allow a slow voice one extension, then move on
+        if(over || tok!==seqTok) return;
+        if(!extended && speechSynthesis.speaking){ extended=true; seqDog=setTimeout(dog,wait/2); return; }
+        adv(); try{ speechSynthesis.cancel(); }catch(e){}
+      };
+      seqDog=setTimeout(dog,wait);
       try{
-        const u=new SpeechSynthesisUtterance(it.text);
-        u.lang='ja-JP'; u.rate=rate||0.9; u.pitch=it.pitch||1;
+        const u=new SpeechSynthesisUtterance(it.text.replace(/[ 　]+/g,''));
+        u.lang='ja-JP'; u.rate=rate; u.pitch=it.pitch||1;
         if(jaVoice) u.voice=jaVoice;
-        u.onend=()=>{ seqTimer=setTimeout(next,350); };
-        u.onerror=()=>{ seqTimer=setTimeout(next,350); };
+        u.onend=adv; u.onerror=adv;
+        seqUtter=u; // keep a reference: Chrome may garbage-collect it and never fire onend
         speechSynthesis.speak(u);
-      }catch(e){ seqTimer=setTimeout(next,350); }
+      }catch(e){ adv(); }
     })();
   }
 
@@ -504,14 +727,16 @@
   const EXAM_LEVELS = ['N5','N4','N3','N2','N1'];
   const PART_META = { 1:{jp:'文字・語彙',th:'ตัวอักษร・คำศัพท์'}, 2:{jp:'文法・読解',th:'ไวยากรณ์・การอ่าน'}, 3:{jp:'聴解',th:'การฟัง'} };
   const EXAM_TIME = { 15:10, 30:20, 45:30 };  // questions -> minutes
+  const bankOf = lv => (EXAM[lv]||[]).filter(validQ);
   let examTimerId = null;
-  const ex = { lv:'N5', items:[], pos:0, answers:[], sel:-1, deadline:0, result:null };
+  const ex = { lv:'N5', items:[], pos:0, answers:[], sel:-1, deadline:0, result:null, practice:null, ins:false, script:false };
+  // practice = {back, title, drill:type key, n}: untimed and kept out of the exam history
 
   // shuffle a question's choices and remap the answer index
   function prepQuestion(q){ const o=q.choices.map((_,i)=>i); shuffle(o); return Object.assign({},q,{ choices:o.map(i=>q.choices[i]), a:o.indexOf(q.a) }); }
 
   function sampleExam(lv,n){
-    const bank=(EXAM[lv]||[]).slice(); const byPart={1:[],2:[],3:[]};
+    const bank=bankOf(lv); const byPart={1:[],2:[],3:[]};
     bank.forEach(q=>{ if(byPart[q.part]) byPart[q.part].push(q); });
     [1,2,3].forEach(p=>shuffle(byPart[p]));                 // shuffle within each part
     const want={1:Math.round(n*0.40), 2:Math.round(n*0.33)}; // ~40% / ~33% / rest
@@ -530,22 +755,30 @@
     examTimerId=setInterval(()=>{
       const left=ex.deadline-Date.now(); const el=$('exam-timer');
       if(el){ el.textContent=fmtTime(left); if(left<=30000){ el.style.color='#ff6f9c'; el.style.background='#fff1f5'; } }
-      if(left<=0){ stopExamTimer(); finishExam(); }
+      if(left<=0){ stopExamTimer();
+        if(!ex.fb && ex.sel>=0) recordAnswers([[ex.items[ex.pos],ex.sel]]); // chosen but not yet checked
+        finishExam(); }
     },250);
   }
   function startExam(n){
     const items=sampleExam(ex.lv,n);
     if(!items.length){ alert('ยังไม่มีข้อสอบสำหรับระดับนี้'); return; }
-    ex.items=items; ex.pos=0; ex.answers=items.map(()=>-1); ex.sel=-1; ex.result=null; ex.fb=false;
+    ex.items=items; ex.pos=0; ex.answers=items.map(()=>-1); ex.sel=-1; ex.result=null; ex.fb=false; ex.practice=null;
     const mins=EXAM_TIME[n]||Math.round(n*2/3); ex.deadline=Date.now()+mins*60000;
     startExamTimer(); go('exam-q');
+  }
+  function startPractice(qs, practice){
+    if(!qs.length){ toast('ยังไม่มีข้อให้ฝึก'); return; }
+    stopExamTimer(); cancelSeq();
+    Object.assign(ex, { lv:'N5', items:qs.map(prepQuestion), pos:0, answers:qs.map(()=>-1), sel:-1, result:null, fb:false, deadline:0, practice, script:false });
+    go('exam-q');
   }
   function selectChoice(i){ if(ex.fb) return; ex.sel=i; render(); }
   function nextExam(){
     if(!ex.fb){                                      // phase 1: commit + reveal feedback (may be -1 = skipped)
-      ex.answers[ex.pos]=ex.sel; ex.fb=true; render(); return;
+      ex.answers[ex.pos]=ex.sel; ex.fb=true; recordAnswers([[ex.items[ex.pos],ex.sel]]); render(); return;
     }
-    ex.fb=false;                                     // phase 2: advance
+    cancelSeq(); ex.fb=false; ex.script=false;       // phase 2: advance
     if(ex.pos+1>=ex.items.length){ finishExam(); return; }
     ex.pos++; ex.sel=ex.answers[ex.pos]; render();
   }
@@ -556,29 +789,28 @@
     items.forEach((q,i)=>{ per[q.part].t++; if(ex.answers[i]===q.a){ correct++; per[q.part].c++; } });
     ex.result={ correct, total:items.length, pct: items.length?Math.round(correct/items.length*100):0, per,
       wrong: items.map((q,i)=>({q,i,sel:ex.answers[i]})).filter(o=>o.sel!==o.q.a) };
+    if(ex.practice){ go('exam-result'); return; }
     const h=examHistory();
     h.push({ ts:Date.now(), lv:ex.lv, n:items.length, correct, perPart:[per[1].c+'/'+per[1].t, per[2].c+'/'+per[2].t, per[3].c+'/'+per[3].t] });
     save('jpfc_exam_history', h);
     go('exam-result');
   }
-  function playListening(q){
-    const items=(q.script||'').split('\n').map(s=>s.trim()).filter(Boolean).map(line=>{
-      const m=/^([MFＭＦmf])\s*[:：]\s*(.*)$/.exec(line);
-      if(m){ const sp=m[1].toUpperCase(); return { text:m[2], pitch: (sp==='M'||sp==='Ｍ')?0.7:1.4 }; }
-      return { text:line, pitch:1.0 };
-    });
-    items.push({ text:q.q, pitch:1.0 });
-    speakSeq(items, 0.9);
+  function playListening(q, rate){
+    // drill and spoken-choice items follow the real order (question first); the quick exam keeps dialogue then question
+    if(spokenOnly(q) || (ex.practice && ex.practice.drill && st.screen==='exam-q')) speakSeq(listenItems(q), rate||0.9);
+    else speakSeq(scriptLines(q.script).concat([{ text:q.q, pitch:1.0 }]), rate||0.9);
   }
-  function highlightQ(q,target){
-    let h=esc(q);
+  // furigana like the real paper: grammar and reading only (the vocabulary paper has none, it would give the answer away)
+  function jp(q,text){ const t=TYPE_BY[typeKey(q)]; return t && t.part===2 && window.JPFC_RUBY ? window.JPFC_RUBY(text) : esc(text); }
+  function highlightQ(q,target,html){
+    let h=html||esc(q);
     if(target){ const t=esc(target); if(t && h.indexOf(t)>=0) h=h.split(t).join('<span style="color:#7c6bd6;font-weight:800;border-bottom:2px solid #7c6bd6;padding-bottom:1px;">'+t+'</span>'); }
     h=h.split('★').join('<span style="display:inline-block;min-width:24px;text-align:center;color:#ff6f9c;font-weight:800;">★</span>');
     return h;
   }
 
   function viewExamLevel(){
-    const cards=EXAM_LEVELS.map(lv=>{ const on=lv==='N5'; const cnt=(EXAM[lv]||[]).length;
+    const cards=EXAM_LEVELS.map(lv=>{ const on=lv==='N5'; const cnt=bankOf(lv).length;
       return `<div class="${on?'ex-lv':''}" data-lv="${lv}" style="cursor:${on?'pointer':'default'};border-radius:22px;padding:18px 20px;margin-bottom:14px;background:${on?'#fff':'#f6f3fb'};border:1px solid ${on?'#eee6fb':'#efeafa'};opacity:${on?1:.6};display:flex;align-items:center;gap:14px;box-shadow:${on?'0 10px 24px -18px rgba(124,107,214,.6)':'none'};">
         <div style="width:52px;height:52px;border-radius:16px;background:${on?'linear-gradient(135deg,#8a76e8,#b58fe6)':'#e6dff5'};color:#fff;display:flex;align-items:center;justify-content:center;font-size:19px;font-weight:900;flex-shrink:0;">${lv}</div>
         <div style="flex:1;"><div style="font-size:16px;font-weight:700;color:#443c54;">ระดับ ${lv}</div><div style="font-size:12px;color:#a79fb6;margin-top:2px;">${on?(cnt+' ข้อในคลัง'):'เร็วๆ นี้'}</div></div>
@@ -605,21 +837,35 @@
         <div><div style="font-size:17px;font-weight:800;color:#443c54;">${n} ข้อ</div><div style="font-size:12px;color:#a79fb6;margin-top:2px;">เวลา ${EXAM_TIME[n]} นาที</div></div>
         <div style="background:linear-gradient(135deg,#8a76e8,#b58fe6);color:#fff;font-size:13px;font-weight:700;padding:9px 18px;border-radius:16px;">เริ่ม →</div>
       </div>`).join('');
+    const plan=composeMock(BANK,[1,2,3],[]), cnt=p=>plan[p].length, mh=load(K.mhist,[]), ml=mh[mh.length-1];
+    const mock = `<div style="background:#fff;border:2px solid #d9ccff;border-radius:22px;padding:18px;margin-bottom:22px;box-shadow:0 14px 30px -20px rgba(124,107,214,.6);">
+        <div style="font-size:18px;font-weight:800;color:#443c54;">จำลองสอบจริงเต็มชุด</div>
+        <div style="font-size:13px;color:#6b6480;line-height:1.7;margin:4px 0 12px;">${cnt(1)+cnt(2)+cnt(3)} ข้อ · 3 พาร์ท ${PAPER_MIN[1]} + ${PAPER_MIN[2]} + ${PAPER_MIN[3]} นาที · เฉลยหลังจบ</div>
+        <button id="mk-full" style="${BTN_MAIN}">เริ่มสอบเต็มชุด</button>
+        <div style="font-size:13px;color:#6b6480;margin:14px 0 8px;">หรือทำทีละพาร์ท</div>
+        <div style="display:flex;gap:8px;">${[1,2,3].map(p=>`<button class="mk-one" data-p="${p}" style="cursor:pointer;border:none;flex:1;min-height:60px;background:#f2eefb;border-radius:14px;color:#7c6bd6;padding:6px 2px;"><span style="display:block;font-size:13px;font-weight:700;">${PART_META[p].jp}</span><span style="font-size:12px;color:#6b6480;">${cnt(p)} ข้อ ${PAPER_MIN[p]} นาที</span></button>`).join('')}</div>
+        ${ml?`<button id="mk-last" style="${LINK}width:100%;margin-top:6px;">ดูผลจำลองครั้งล่าสุด${ml.total!=null?' (≈ '+ml.total+'/180)':''} ›</button>`:''}
+      </div>
+      <div style="font-size:15px;font-weight:700;color:#443c54;margin-bottom:10px;">แบบสั้น เฉลยทันที</div>`;
     return `<div class="scroll" style="position:absolute;inset:0;overflow-y:auto;padding:40px 22px 40px;">
       <div style="display:flex;align-items:center;gap:14px;margin-bottom:6px;">
         <div id="ex-back" style="cursor:pointer;width:38px;height:38px;border-radius:12px;background:#fff;border:1px solid #f0eafa;display:flex;align-items:center;justify-content:center;font-size:18px;color:#7c6bd6;">‹</div>
         <div style="font-size:20px;font-weight:700;color:#443c54;">ข้อสอบ ${ex.lv}</div>
       </div>
-      <div style="font-size:13px;color:#a79fb6;margin:0 0 20px 52px;">เลือกจำนวนข้อ · เฉลยทันทีหลังตอบทุกข้อ</div>
-      ${summary}${opts}
+      <div style="font-size:13px;color:#a79fb6;margin:0 0 20px 52px;">จำลองสอบจริง หรือฝึกสั้นๆ แบบเฉลยทันที</div>
+      ${mock}${summary}${opts}
       <div style="font-size:12px;color:#b7afc6;text-align:center;margin-top:8px;line-height:1.7;">แบ่งเป็น 3 พาร์ท ตามสัดส่วนจริง<br>文字・語彙 / 文法・読解 / 聴解</div>
     </div>`;
   }
 
   function viewExamQ(){
     const q=ex.items[ex.pos], pm=PART_META[q.part], n=ex.items.length, prog=Math.round(ex.pos/n*100);
-    const passage = q.passage? `<div style="background:#faf7ff;border:1px solid #f0eafa;border-radius:16px;padding:14px;margin-bottom:14px;font-size:15px;line-height:1.8;color:#3a3350;font-family:'Zen Maru Gothic','Noto Sans JP',sans-serif;">${esc(q.passage)}</div>`:'';
-    const listen = q.type==='listening'? `<button id="ex-listen" style="cursor:pointer;border:none;width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#eafaf3;color:#34b183;font-size:15px;font-weight:700;padding:14px;border-radius:16px;margin-bottom:16px;">▶ ฟังโจทย์</button>`:'';
+    const drill = ex.practice && ex.practice.drill, passage = passageBox(q);
+    const hide = spokenOnly(q) && !ex.fb && !ex.script; // spoken choices appear as text after checking, or on request in a drill
+    const top = drill && GUIDE[drill] ? insBox(drill,{ tr:true, shown:ex.ins })+`<div style="text-align:right;margin:-10px 0 6px;"><button id="ex-lesson" style="${LINK}">ดูวิธีทำอีกครั้ง</button></div>` : '';
+    const tool='cursor:pointer;border:none;flex:1;min-height:44px;background:#f2eefb;color:#7c6bd6;font-size:14px;font-weight:700;border-radius:14px;';
+    const listen = q.script? `<button id="ex-listen" style="cursor:pointer;border:none;width:100%;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#eafaf3;color:#2a9a70;font-size:15px;font-weight:700;padding:14px;border-radius:16px;margin-bottom:${drill?8:16}px;">▶ ฟังโจทย์</button>`
+      +(drill?`<div style="display:flex;gap:8px;margin-bottom:14px;"><button id="ex-slow" style="${tool}">▶ ช้าลง</button>${ex.fb?'':`<button id="ex-script" style="${tool}">${ex.script?'ซ่อนบท':'ดูบท'}</button>`}</div>${ex.script&&!ex.fb?`<div style="margin:-6px 0 14px;">${scriptHtml(q)}</div>`:''}`:''):'';
     const choices=q.choices.map((c,i)=>{ const sd=ex.sel===i;
       let bd=sd?'#7c6bd6':'#eee6fb', bg=sd?'#f2eefb':'#fff', dotBg=sd?'#7c6bd6':'#f0ebfb', dotC=sd?'#fff':'#a79fb6', dot=String(i+1), op=1;
       if(ex.fb){
@@ -629,33 +875,33 @@
       }
       return `<button class="ex-ch" data-i="${i}" style="cursor:${ex.fb?'default':'pointer'};opacity:${op};text-align:left;width:100%;border:2px solid ${bd};background:${bg};color:#443c54;font-size:16px;font-weight:${(sd||(ex.fb&&i===q.a))?700:500};padding:15px 16px;border-radius:16px;margin-bottom:10px;display:flex;align-items:center;gap:12px;font-family:'Zen Maru Gothic','Noto Sans JP',sans-serif;">
         <span style="flex-shrink:0;width:24px;height:24px;border-radius:50%;background:${dotBg};color:${dotC};display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;">${dot}</span>
-        <span>${esc(c)}</span></button>`; }).join('');
+        <span>${hide?'<span style="font-family:var(--font);font-size:14px;color:#6b6480;">(ฟังเสียง)</span>':jp(q,c)}</span></button>`; }).join('');
     const last=ex.pos+1>=n;
     let fbBox='';
     if(ex.fb){
       const ok=ex.sel===q.a;
       const head= ok? `<div style="font-size:14px;font-weight:800;color:#34b183;margin-bottom:6px;">🎉 ถูกต้อง!</div>`
-        : `<div style="font-size:14px;font-weight:800;color:#ff6f9c;margin-bottom:6px;">${ex.sel<0?'⏭ ไม่ได้ตอบ':'❌ ยังไม่ถูก'} · คำตอบคือ ${esc(q.choices[q.a])}</div>`;
-      const scriptBlock=q.type==='listening'? `<div style="font-size:13px;color:#8a83a0;line-height:1.9;background:#fff;border-radius:10px;padding:8px 10px;margin-top:8px;font-family:'Zen Maru Gothic','Noto Sans JP',sans-serif;">${(q.script||'').split('\n').map(l=>esc(l).replace(/^M\s*[:：]\s*/,'👨 ').replace(/^F\s*[:：]\s*/,'👩 ')).join('<br>')}</div>`:'';
+        : `<div style="font-size:14px;font-weight:800;color:#ff6f9c;margin-bottom:6px;">${ex.sel<0?'⏭ ไม่ได้ตอบ':'❌ ยังไม่ถูก'} · คำตอบคือ ${jp(q,q.choices[q.a])}</div>`;
+      const scriptBlock=scriptHtml(q);
       fbBox=`<div style="background:${ok?'#f3fbf7':'#fff7fa'};border:1px solid ${ok?'#d7f0e3':'#ffdfe9'};border-radius:16px;padding:13px 14px;margin:2px 0 8px;">
         ${head}<div style="font-size:13px;color:#7a7290;line-height:1.8;">${esc(q.exp||'')}</div>${scriptBlock}</div>`;
     }
     return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;padding:36px 20px 20px;">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
         <div id="ex-close" style="cursor:pointer;width:34px;height:34px;border-radius:11px;background:#fff;border:1px solid #f0eafa;display:flex;align-items:center;justify-content:center;font-size:16px;color:#8a83a0;flex-shrink:0;">✕</div>
-        <div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:800;color:#443c54;">${pm.jp} <span style="font-size:11px;font-weight:600;color:#a79fb6;">${pm.th}</span></div></div>
-        <div id="exam-timer" style="font-size:15px;font-weight:800;color:#7c6bd6;background:#f2eefb;padding:5px 12px;border-radius:12px;min-width:58px;text-align:center;flex-shrink:0;">${fmtTime(ex.deadline-Date.now())}</div>
+        <div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:800;color:#443c54;">${pm.jp} <span style="font-size:12px;font-weight:600;color:#6b6480;">${pm.th}</span></div></div>
+        <div id="exam-timer" style="font-size:15px;font-weight:800;color:#7c6bd6;background:#f2eefb;padding:5px 12px;border-radius:12px;min-width:58px;text-align:center;flex-shrink:0;">${ex.practice?'<span style="font-size:12px;">ไม่จับเวลา</span>':fmtTime(ex.deadline-Date.now())}</div>
       </div>
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
         <div style="flex:1;height:7px;background:#efeafa;border-radius:5px;overflow:hidden;"><div style="height:100%;width:${prog}%;background:linear-gradient(90deg,#8a76e8,#b58fe6);border-radius:5px;transition:width .3s ease;"></div></div>
         <div style="font-size:12px;font-weight:700;color:#7c6bd6;">${ex.pos+1}/${n}</div>
       </div>
-      <div class="scroll" style="flex:1;overflow-y:auto;">
-        ${passage}${listen}
-        <div style="font-size:19px;font-weight:600;color:#3a3350;line-height:1.8;margin-bottom:18px;font-family:'Zen Maru Gothic','Noto Sans JP',sans-serif;">${highlightQ(q.q,q.target)}</div>
+      <div class="scroll" data-keep="ex-${ex.pos}" style="flex:1;overflow-y:auto;">
+        ${top}${passage}${listen}
+        <div style="font-size:19px;font-weight:600;color:#3a3350;line-height:1.8;margin-bottom:18px;font-family:'Zen Maru Gothic','Noto Sans JP',sans-serif;">${questionHtml(q)}</div>
         ${choices}${fbBox}
       </div>
-      <button id="ex-next" style="cursor:pointer;width:100%;border:none;background:${(!ex.fb&&ex.sel<0)?'#e6dff5':'linear-gradient(135deg,#8a76e8,#b58fe6)'};color:${(!ex.fb&&ex.sel<0)?'#a79fb6':'#fff'};font-size:16px;font-weight:700;padding:16px;border-radius:18px;margin-top:12px;box-shadow:${(!ex.fb&&ex.sel<0)?'none':'0 14px 26px -14px rgba(138,118,232,.75)'};">${ex.fb?(last?'ดูผลสอบ':'ข้อถัดไป →'):'ตรวจคำตอบ'}</button>
+      <button id="ex-next" style="cursor:pointer;width:100%;border:none;background:${(!ex.fb&&ex.sel<0)?'#e6dff5':'linear-gradient(135deg,#8a76e8,#b58fe6)'};color:${(!ex.fb&&ex.sel<0)?'#a79fb6':'#fff'};font-size:16px;font-weight:700;padding:16px;border-radius:18px;margin-top:12px;box-shadow:${(!ex.fb&&ex.sel<0)?'none':'0 14px 26px -14px rgba(138,118,232,.75)'};">${ex.fb?(last?(ex.practice?'ดูผล':'ดูผลสอบ'):'ข้อถัดไป →'):'ตรวจคำตอบ'}</button>
     </div>`;
   }
 
@@ -667,15 +913,7 @@
         <div style="flex:1;height:8px;background:#efeafa;border-radius:5px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:${pct>=60?'#34b183':'#ff6f9c'};border-radius:5px;"></div></div>
         <div style="font-size:12px;font-weight:700;color:#7c6bd6;min-width:38px;text-align:right;">${x.c}/${x.t}</div>
       </div>`; }).join('');
-    const wrong=r.wrong.map(o=>{ const q=o.q;
-      const yourTxt=o.sel<0?'<span style="color:#c99;">ไม่ได้ตอบ</span>':esc(q.choices[o.sel]);
-      const rep=q.type==='listening'?`<button class="rev-listen" data-i="${o.i}" style="cursor:pointer;border:none;background:#eafaf3;color:#34b183;font-size:12px;font-weight:700;padding:6px 12px;border-radius:12px;margin-top:8px;">▶ ฟังอีกครั้ง</button>`:'';
-      return `<div style="background:#fff;border:1px solid #f1ebfb;border-radius:16px;padding:14px;margin-bottom:10px;text-align:left;">
-        <div style="font-size:15px;font-weight:600;color:#3a3350;line-height:1.7;margin-bottom:8px;font-family:'Zen Maru Gothic','Noto Sans JP',sans-serif;">${highlightQ(q.q,q.target)}</div>
-        <div style="font-size:13px;color:#ff6f9c;margin-bottom:3px;">คำตอบของคุณ: ${yourTxt}</div>
-        <div style="font-size:13px;color:#34b183;margin-bottom:6px;">คำตอบที่ถูก: <b>${esc(q.choices[q.a])}</b></div>
-        <div style="font-size:12px;color:#7a7290;line-height:1.7;background:#faf7ff;border-radius:10px;padding:8px 10px;">${esc(q.exp||'')}</div>${rep}
-      </div>`; }).join('');
+    const wrong=r.wrong.map(o=>reviewCard(o.q,{ sel:o.sel, replay:o.i })).join('');
     const wrongBlock = r.wrong.length? `<div style="text-align:left;margin:6px 0 18px;"><div style="font-size:14px;font-weight:700;color:#443c54;margin-bottom:10px;">ทบทวนข้อที่ผิด (${r.wrong.length})</div>${wrong}</div>` : `<div style="font-size:14px;color:#34b183;font-weight:700;margin:14px 0 20px;">ตอบถูกทุกข้อ เยี่ยมมาก!</div>`;
     return `<div class="scroll" style="position:absolute;inset:0;overflow-y:auto;padding:44px 22px 30px;text-align:center;">
       <div style="width:88px;height:88px;border-radius:50%;margin:0 auto;background:linear-gradient(135deg,${pass?'#d7f4e6,#c9f0dd':'#ffd7e6,#ffe0ec'});display:flex;align-items:center;justify-content:center;font-size:42px;">${pass?'🎊':'💪'}</div>
@@ -686,6 +924,551 @@
       ${wrongBlock}
       <button id="ex-again" style="cursor:pointer;width:100%;border:none;background:linear-gradient(135deg,#8a76e8,#b58fe6);color:#fff;font-size:16px;font-weight:700;padding:16px;border-radius:20px;box-shadow:0 14px 26px -14px rgba(138,118,232,.75);margin-bottom:12px;">ทำอีกครั้ง</button>
       <button id="ex-home" style="cursor:pointer;width:100%;border:none;background:#f2eefb;color:#7c6bd6;font-size:15px;font-weight:700;padding:15px;border-radius:20px;">กลับหน้าหลัก</button>
+    </div>`;
+  }
+
+  // ============================================================
+  //  Shared bits for drill / mock / notebook / weakness screens
+  // ============================================================
+  const JPF="font-family:'Zen Maru Gothic','Noto Sans JP','Noto Sans Thai',sans-serif;";
+  const BTN='cursor:pointer;width:100%;border:none;font-weight:700;min-height:50px;padding:14px;border-radius:18px;';
+  const BTN_MAIN=BTN+'background:linear-gradient(135deg,#8a76e8,#b58fe6);color:#fff;font-size:16px;box-shadow:0 14px 26px -14px rgba(138,118,232,.75);';
+  const BTN_SOFT=BTN+'background:#f2eefb;color:#7c6bd6;font-size:15px;';
+  const LINK='cursor:pointer;border:none;background:none;color:#7c6bd6;font-size:13px;font-weight:700;min-height:44px;min-width:44px;padding:0 6px;';
+  const GUIDE={}; (((window.JPFC_GUIDE||{}).N5)||[]).forEach(g=>{ GUIDE[g.key]=g; });
+  const TYPE_BY={}; TYPES.forEach(t=>{ const g=GUIDE[t.key]; if(g){ t.th=g.th; t.jp=g.jp; } TYPE_BY[t.key]=t; });
+  const typeInfo = q => TYPE_BY[typeKey(q)] || { key:typeKey(q), part:q.part, n:0, jp:'', th:'อื่นๆ' };
+  const BANK = bankOf('N5'), qById = {}; BANK.forEach(q=>{ qById[q.id]=q; });
+  const ofType = key => BANK.filter(q=>typeKey(q)===key);
+  const drillKeys = () => TYPES.map(t=>t.key).filter(k=>ofType(k).length);
+  function spokenOnly(q){ return q.type==='utterance' || q.type==='response'; } // choices are heard, not printed
+  const oneLine = s => String(s||'').replace(/\s+/g,' ').trim();
+
+  function headBar(id,title,sub){
+    return `<div style="display:flex;align-items:center;gap:12px;margin-bottom:${sub?6:18}px;">
+        <button id="${id}" aria-label="กลับ" style="cursor:pointer;width:44px;height:44px;border-radius:13px;background:#fff;border:1px solid #f0eafa;display:flex;align-items:center;justify-content:center;font-size:20px;color:#7c6bd6;flex-shrink:0;">‹</button>
+        <div style="font-size:20px;font-weight:700;color:#443c54;line-height:1.3;">${title}</div>
+      </div>${sub?`<div style="font-size:13px;color:#6b6480;margin:0 0 18px 56px;line-height:1.6;">${sub}</div>`:''}`;
+  }
+  function passageBox(q){
+    if(!q.passage) return '';
+    // `ul`: phrases underlined after ①/②, as the questions refer to them
+    let h=(q.ul||[]).reduce((ps,u)=>ps.flatMap(p=>{ if(p.u) return [p]; const i=p.t.search(/[①②]/)<0?-1:Math.max(p.t.indexOf('①'+u),p.t.indexOf('②'+u)); return i<0?[p]:[{t:p.t.slice(0,i+1)},{t:u,u:1},{t:p.t.slice(i+1+u.length)}]; }),[{t:q.passage}])
+      .map(p=>p.u?'<u>'+jp(q,p.t)+'</u>':jp(q,p.t)).join('');
+    if(q.type==='text-grammar' && q.q) h=h.split(esc(q.q)).join('<span style="color:#e8557f;font-weight:800;background:#fff1f5;border-radius:6px;">'+esc(q.q)+'</span>');
+    return `<div style="background:#faf7ff;border:1px solid #f0eafa;border-radius:16px;padding:14px;margin-bottom:14px;font-size:15px;line-height:1.8;color:#3a3350;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;${JPF}">${h}</div>`;
+  }
+  // the question line; utterance/response have no written question
+  function questionHtml(q){
+    if(q.type==='utterance') return `<div style="text-align:center;font-size:56px;line-height:1.2;">${esc(q.emoji||'💬')}</div><div style="text-align:center;font-family:var(--font);font-size:15px;font-weight:600;color:#6b6480;line-height:1.7;">${esc(q.scene||'')}</div>`;
+    if(q.type==='response') return '<span style="font-family:var(--font);font-size:15px;color:#6b6480;">ฟังประโยค แล้วเลือกคำตอบรับที่เหมาะ</span>';
+    if(q.type==='text-grammar') return '<span style="font-family:var(--font);">ช่อง '+highlightQ(q.q)+' <span style="font-size:15px;color:#6b6480;">ใส่ข้อไหน</span></span>';
+    return '<span style="white-space:pre-wrap;">'+highlightQ(q.q,q.type==='paraphrase'?q.q:q.target,jp(q,q.q))+'</span>';
+  }
+  function scriptHtml(q){
+    if(!q.script) return '';
+    return `<div style="font-size:14px;color:#6b6480;line-height:1.9;background:#fff;border:1px solid #f4eefb;border-radius:10px;padding:8px 10px;margin-top:8px;${JPF}">${q.script.split('\n').map(l=>esc(l).replace(/^M\s*[:：]\s*/,'👨 ').replace(/^F\s*[:：]\s*/,'👩 ')).join('<br>')}</div>`;
+  }
+  // the exam's own instruction line; the Thai translation is behind a toggle (omitted entirely in the mock)
+  function insBox(key, opt){ // opt: {tr:true to offer the translation, shown, listen}
+    const g=GUIDE[key]; if(!g) return '';
+    return `<div style="background:#f7f5fb;border-left:3px solid #b9aee8;border-radius:4px 12px 12px 4px;padding:9px 12px;margin-bottom:14px;text-align:left;">
+        <div style="font-size:13px;color:#443c54;line-height:1.8;${JPF}">${jp({type:key},g.ins)}</div>
+        ${opt.shown?`<div style="font-size:13px;color:#7c6bd6;line-height:1.7;margin-top:4px;">${esc(g.insTh)}</div>`:''}
+        ${opt.tr?`<div style="display:flex;gap:10px;"><button id="ins-th" style="${LINK}">${opt.shown?'ซ่อนคำแปล':'แปล'}</button>${opt.listen?`<button id="ins-play" style="${LINK}">▶ ฟังคำสั่ง</button>`:''}</div>`:''}</div>`;
+  }
+  // o: { sel:index|-1|undefined, selText, replay:data-i, noPassage, label }
+  function reviewCard(q,o){
+    const ok=o.sel===q.a, none='<span style="color:#8a83a0;">ไม่ได้ตอบ</span>';
+    const mine = o.sel===undefined ? (o.selText?esc(o.selText):none) : o.sel<0 ? none : jp(q,q.choices[o.sel]);
+    const list=q.choices.map((c,i)=>`<div style="font-size:14px;line-height:1.7;padding:2px 0;${JPF}color:${i===q.a?'#2a9a70':i===o.sel?'#e8557f':'#6b6480'};font-weight:${i===q.a||i===o.sel?700:400};">${i+1}. ${jp(q,c)}${i===q.a?' ✓':i===o.sel?' ✕':''}</div>`).join('');
+    return `<div style="background:#fff;border:1px solid #f1ebfb;border-radius:16px;padding:14px;margin-bottom:10px;text-align:left;">
+        ${o.label?`<div style="font-size:12px;font-weight:700;color:#6b6480;margin-bottom:8px;">${o.label}</div>`:''}
+        ${o.noPassage?'':passageBox(q)}
+        <div style="font-size:15px;font-weight:600;color:#3a3350;line-height:1.7;margin-bottom:8px;${JPF}">${questionHtml(q)}</div>
+        <div style="margin-bottom:8px;">${list}</div>
+        <div style="font-size:13px;color:${ok?'#2a9a70':'#e8557f'};margin-bottom:3px;">${o.sel===undefined?'ครั้งที่ผิดล่าสุดตอบ':'คำตอบของคุณ'}: ${mine}</div>
+        <div style="font-size:13px;color:#2a9a70;margin-bottom:6px;">คำตอบที่ถูก: <b>${jp(q,q.choices[q.a])}</b></div>
+        <div style="font-size:13px;color:#6b6480;line-height:1.7;background:#faf7ff;border-radius:10px;padding:8px 10px;">${esc(q.exp||'')}</div>${scriptHtml(q)}
+        ${q.script?`<button class="rev-listen" data-i="${o.replay}" style="cursor:pointer;border:none;background:#eafaf3;color:#2a9a70;font-size:13px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:12px;margin-top:8px;">▶ ฟังอีกครั้ง</button>`:''}
+      </div>`;
+  }
+  // bar with a marker at the pass minimum and an optional reference line (previous real score)
+  function gauge(o){ // {title,val,max,min,ref,note}
+    const pos=v=>Math.max(0,Math.min(100,v/o.max*100)), has=o.val!=null, ok=has&&o.val>=o.min, col=ok?'#34b183':'#ff6f9c';
+    return `<div style="text-align:left;margin-bottom:18px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px;"><span style="font-size:13px;font-weight:700;color:#443c54;">${o.title}</span><span style="font-size:15px;font-weight:800;color:${has?(ok?'#2a9a70':'#e8557f'):'#6b6480'};white-space:nowrap;">${has?'≈ '+o.val:'–'}<span style="font-size:12px;color:#6b6480;"> / ${o.max}</span></span></div>
+        <div style="position:relative;height:14px;background:#efeafa;border-radius:7px;">
+          <div style="height:100%;width:${has?pos(o.val):0}%;background:${col};border-radius:7px;"></div>
+          <div style="position:absolute;top:-4px;bottom:-4px;left:calc(${pos(o.min)}% - 1px);width:3px;background:#443c54;border-radius:2px;"></div>
+          ${o.ref!=null?`<div style="position:absolute;top:-4px;bottom:-4px;left:calc(${pos(o.ref)}% - 1px);border-left:3px dotted #7c6bd6;"></div>`:''}
+        </div>
+        <div style="font-size:12px;color:#6b6480;margin-top:7px;line-height:1.6;">┃ ขั้นต่ำ ${o.min}${o.ref!=null?` · <span style="color:#7c6bd6;">┋ สอบจริงครั้งก่อน ${o.ref}</span>`:''}${has?` · <b style="color:${ok?'#2a9a70':'#e8557f'};">${ok?'ถึงขั้นต่ำ':'ยังขาด '+(o.min-o.val)}</b>`:''}${o.note?`<br>${o.note}`:''}</div>
+      </div>`;
+  }
+
+  // ---- dialog (lives outside #app so re-rendering does not remove it) ----
+  function closeDialog(){ $('dlg').classList.remove('on'); }
+  function dialog(title, body, buttons){ // buttons: [label, fn|null, kind]
+    $('dlg-box').innerHTML=`<div style="font-size:17px;font-weight:700;color:#443c54;margin-bottom:8px;">${title}</div><div style="font-size:14px;color:#6b6480;line-height:1.7;margin-bottom:16px;">${body}</div>`
+      + buttons.map((b,i)=>`<button data-b="${i}" style="${b[2]==='main'?BTN_MAIN:BTN_SOFT}${b[2]==='bad'?'background:#fff1f5;color:#e8557f;':''}margin-top:8px;">${b[0]}</button>`).join('');
+    $('dlg-box').querySelectorAll('button').forEach(el=>el.onclick=()=>{ closeDialog(); const f=buttons[+el.dataset.b][1]; if(f) f(); });
+    $('dlg').classList.add('on');
+  }
+
+  // ---- every answer feeds the mistake notebook, per-type stats and "last seen" ----
+  let mistakes = load(K.mistakes, {}), stats = load(K.stats, {}), seen = load(K.seen, {});
+  function recordAnswers(list){ // [[question, selected index or -1]]
+    const now=Date.now();
+    list.forEach(([q,sel])=>{
+      const ok=sel===q.a, m=updateMistake(mistakes[q.id], ok, sel>=0?q.choices[sel]:'', now), k=typeKey(q);
+      if(m) mistakes[q.id]=m;
+      stats[k]=(stats[k]||[]).concat(ok?1:0).slice(-40);
+      seen[q.id]=now;
+    });
+    save(K.mistakes, mistakes); save(K.stats, stats); save(K.seen, seen);
+  }
+
+  // ============================================================
+  //  DRILL BY QUESTION TYPE  (list -> lesson -> untimed practice)
+  // ============================================================
+  const dr = { key:null, step:0, ins:false, back:'drill-list', resume:false }; // resume: lesson opened from inside practice
+  let lessons = load(K.lessons, {});          // type key -> 1 once its lesson was finished
+  const nextType = except => suggestType(drillKeys(), stats, except);
+  function openLesson(key, back){
+    cancelSeq();
+    dr.key=key; dr.step=0; dr.ins=false; dr.back=back||'drill-list'; dr.resume=false;
+    if(!GUIDE[key]){ startDrill(key,5); return; }
+    go('lesson');
+  }
+  const drillPlan = (key,n) => pickDrill(ofType(key), seen, mistakes, n);
+  function startDrill(key, n){
+    dr.key=key; if(!lessons[key]){ lessons[key]=1; save(K.lessons,lessons); }
+    startPractice(drillPlan(key,n), { drill:key, n, back:dr.back, title:TYPE_BY[key].th });
+  }
+  function lessonStep(){
+    const g=GUIDE[dr.key]; dr.step=Math.min(g.steps.length, dr.step+1);
+    if(dr.step===g.steps.length && !lessons[dr.key]){ lessons[dr.key]=1; save(K.lessons,lessons); }
+    render(); const el=$('ls-last'); if(el) el.scrollIntoView({ block:dr.step===g.steps.length?'start':'nearest' });
+  }
+  const exampleQ = key => Object.assign({ type:key.indexOf('listening')===0?'listening':key }, GUIDE[key].ex);
+  function sayIns(key){ // drop blanks and brackets that a voice would read oddly
+    speakSeq([{ text:GUIDE[key].ins.replace(/＿＿の/g,'').replace(/（　）/g,'かっこ').replace(/[＿（）［］→]/g,' '), pitch:1 }], settings.ttsRate);
+  }
+
+  function viewDrillList(){
+    const hint=nextType();
+    const groups=[1,2,3].map(p=>`<div style="font-size:15px;font-weight:700;color:#443c54;margin:18px 0 10px;">${PART_META[p].jp} <span style="font-size:12px;color:#6b6480;font-weight:500;">${PART_META[p].th}</span></div>`
+      +TYPES.filter(t=>t.part===p).map(t=>{ const all=ofType(t.key); if(!all.length) return ''; const a=stats[t.key]||[], done=all.filter(q=>seen[q.id]).length, on=t.key===hint;
+        return `<button class="dl-row" data-key="${t.key}" style="cursor:pointer;width:100%;min-height:64px;text-align:left;border:${on?'2px solid #7c6bd6':'1px solid #f1ebfb'};background:${on?'#f7f4ff':'#fff'};border-radius:16px;padding:12px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px;">
+          <span style="flex:1;min-width:0;">${on?'<span style="display:inline-block;font-size:12px;font-weight:700;color:#fff;background:#7c6bd6;border-radius:10px;padding:2px 10px;margin-bottom:4px;">แนะนำให้ทำต่อ</span>':''}
+            <span style="display:block;font-size:15px;font-weight:700;color:#443c54;">${t.th}</span><span style="display:block;font-size:12px;color:#6b6480;">${t.jp} · ทำแล้ว ${done}/${all.length} ข้อ</span></span>
+          <span style="font-size:13px;font-weight:700;color:${a.length?'#7c6bd6':'#6b6480'};white-space:nowrap;">${a.length?'ถูก '+Math.round(accOf(a)*100)+'%':'ยังไม่เคยฝึก'}</span><span style="color:#a79fb6;font-size:18px;">›</span></button>`; }).join('')).join('');
+    return `<div class="scroll" data-keep="drill" style="position:absolute;inset:0;overflow-y:auto;padding:36px 22px 40px;">
+      ${headBar('dl-back','ฝึกทีละแบบโจทย์','ดูวิธีทำก่อน แล้วค่อยฝึกแบบไม่จับเวลา')}
+      <button id="dl-words" style="${BTN_SOFT}">ดูคำที่เจอในคำสั่งข้อสอบ</button>
+      ${groups}
+    </div>`;
+  }
+  function viewGlossary(){
+    const ws=(window.JPFC_GUIDE||{}).words||[];
+    return `<div class="scroll" style="position:absolute;inset:0;overflow-y:auto;padding:36px 22px 40px;">
+      ${headBar('gl-back','คำในคำสั่งข้อสอบ','ข้อสอบจริงไม่มีคำแปล จำคำเหล่านี้ไว้จะเข้าใจโจทย์เร็วขึ้น')}
+      ${ws.map((w,i)=>`<div style="display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #f1ebfb;border-radius:14px;padding:8px 8px 8px 14px;margin-bottom:8px;">
+        <div style="flex:1;"><div style="font-size:16px;font-weight:700;color:#3a3350;${JPF}">${esc(w[0])}</div><div style="font-size:14px;color:#6b6480;">${esc(w[1])}</div></div>
+        <button class="gl-play" data-i="${i}" aria-label="ฟังคำ" style="cursor:pointer;border:none;width:44px;height:44px;border-radius:50%;background:#f0ebfb;color:#7c6bd6;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${spk(18)}</button></div>`).join('')}
+    </div>`;
+  }
+  function drillButtons(key){ // real numbers: groups are kept whole, small banks have fewer
+    const a=drillPlan(key,5).length, b=drillPlan(key,10).length;
+    return `<div style="display:flex;gap:10px;"><button class="ls-go" data-n="5" style="${b>a?BTN_SOFT:BTN_MAIN}">${a} ข้อ</button>${b>a?`<button class="ls-go" data-n="10" style="${BTN_MAIN}">${b} ข้อ</button>`:''}</div>`;
+  }
+  function viewLesson(){
+    const g=GUIDE[dr.key], q=exampleQ(dr.key), n=g.steps.length, end=dr.step>=n, hide=spokenOnly(q)&&!dr.step;
+    const h=t=>`<div style="font-size:14px;font-weight:700;color:#7c6bd6;margin:0 0 8px;">${t}</div>`;
+    const choices=q.choices.map((c,i)=>{ const hit=end&&i===q.a;
+      return `<div style="border:2px solid ${hit?'#34b183':'#eee6fb'};background:${hit?'#eafaf3':'#fff'};border-radius:14px;padding:11px 14px;margin-bottom:8px;font-size:16px;color:#443c54;font-weight:${hit?700:500};${JPF}"><span style="color:${hit?'#2a9a70':'#6b6480'};font-weight:800;margin-right:10px;">${hit?'✓':i+1}</span>${hide?'<span style="font-size:14px;color:#6b6480;">(เสียง)</span>':jp(q,c)}</div>`; }).join('');
+    const steps=g.steps.slice(0,dr.step).map((s,i)=>`<div ${i===dr.step-1?'id="ls-last"':''} style="display:flex;gap:10px;margin-bottom:10px;"><span style="flex-shrink:0;width:26px;height:26px;border-radius:50%;background:${i===n-1?'#34b183':'#7c6bd6'};color:#fff;font-size:13px;font-weight:800;display:flex;align-items:center;justify-content:center;">${i+1}</span><span style="font-size:15px;color:#443c54;line-height:1.7;">${esc(s)}</span></div>`).join('');
+    const foot = dr.resume ? `${end?'':`<button id="ls-next" style="${BTN_SOFT}margin-bottom:8px;">${dr.step?'ขั้นต่อไป':'ดูวิธีคิดทีละขั้น'}</button>`}<button id="ls-resume" style="${BTN_MAIN}">กลับไปทำข้อที่ค้างไว้</button>`
+      : end ? `<div style="font-size:14px;font-weight:700;color:#443c54;text-align:center;margin-bottom:8px;">เริ่มฝึก (ไม่จับเวลา)</div>${drillButtons(dr.key)}`
+      : `<button id="ls-next" style="${BTN_MAIN}">${dr.step?'ขั้นต่อไป':'ดูวิธีคิดทีละขั้น'} (${dr.step}/${n})</button>${lessons[dr.key]?`<button id="ls-skip" style="${BTN_SOFT}margin-top:8px;">ฝึกเลย</button>`:''}`;
+    return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;padding:36px 20px 20px;">
+      ${headBar('ls-back',`${g.th} <span style="font-size:13px;font-weight:500;color:#6b6480;">${g.jp}</span>`)}
+      <div class="scroll" data-keep="ls-${dr.key}" style="flex:1;overflow-y:auto;">
+        ${h('โจทย์ถามอะไร')}<div style="font-size:15px;color:#443c54;line-height:1.8;margin-bottom:16px;">${esc(g.ask)}</div>
+        ${h('คำสั่งในข้อสอบ')}${insBox(dr.key,{ tr:true, shown:dr.ins, listen:true })}
+        ${h('ตัวอย่าง')}
+        <div style="background:#fff;border:1px solid #f1ebfb;border-radius:18px;padding:14px 14px 6px;margin-bottom:16px;">
+          ${passageBox(q)}${q.script?`<button id="ls-play" style="cursor:pointer;border:none;width:100%;min-height:48px;background:#eafaf3;color:#2a9a70;font-size:15px;font-weight:700;border-radius:14px;margin-bottom:12px;">▶ ฟังโจทย์</button>`:''}
+          ${q.script&&dr.step?`<div style="margin:-4px 0 12px;">${scriptHtml(q)}</div>`:''}
+          <div style="font-size:18px;font-weight:600;color:#3a3350;line-height:1.8;margin-bottom:12px;${JPF}">${questionHtml(q)}</div>${choices}</div>
+        ${dr.step?h('วิธีคิด')+steps:''}
+        ${end?`<div style="background:#fff7e8;border-radius:16px;padding:14px;margin:14px 0 6px;"><div style="font-size:14px;font-weight:700;color:#8a6410;margin-bottom:4px;">เคล็ดลับ</div><div style="font-size:14px;color:#6b5a30;line-height:1.8;">${esc(g.tip)}</div></div>`:''}
+      </div>
+      <div style="padding-top:12px;">${foot}</div>
+    </div>`;
+  }
+  function viewPracticeResult(){
+    const r=ex.result, p=ex.practice, nx=p.drill?nextType(p.drill):null, plan=p.drill?drillPlan(p.drill,p.n).length:0;
+    let lastG=null;
+    const wrong=r.wrong.map(o=>{ const same=o.q.group&&o.q.group===lastG; lastG=o.q.group||null; return reviewCard(o.q,{ sel:o.sel, replay:o.i, noPassage:same }); }).join('');
+    return `<div class="scroll" style="position:absolute;inset:0;overflow-y:auto;padding:44px 22px 30px;text-align:center;">
+      <div style="font-size:14px;color:#6b6480;">${esc(p.title)}</div>
+      <div style="font-size:40px;font-weight:900;color:#443c54;margin:4px 0 2px;">${r.correct} <span style="font-size:20px;color:#6b6480;">/ ${r.total} ข้อ</span></div>
+      <div style="font-size:14px;color:#6b6480;margin-bottom:20px;">${r.wrong.length?'ข้อที่ผิดเก็บไว้ในสมุดข้อผิดแล้ว':'ถูกทุกข้อ'}</div>
+      ${wrong?`<div style="font-size:15px;font-weight:700;color:#443c54;text-align:left;margin-bottom:10px;">ข้อที่ผิด</div>${wrong}`:''}
+      ${p.drill?`<button id="pr-more" style="${BTN_MAIN}margin:8px 0 10px;">ฝึกต่ออีก ${plan} ข้อ</button>${nx?`<button id="pr-next" data-key="${nx}" style="${BTN_SOFT}margin-bottom:10px;">แบบถัดไป: ${TYPE_BY[nx].th}</button>`:''}`:''}
+      <button id="pr-back" style="${p.drill?BTN_SOFT:BTN_MAIN}">${p.back==='notebook'?'กลับไปสมุดข้อผิด':p.back==='weak'?'กลับไปหน้าอ่อนเรื่องไหน':'เลือกแบบโจทย์อื่น'}</button>
+    </div>`;
+  }
+
+  // ============================================================
+  //  FULL MOCK TEST  (three timed papers, no feedback until the end)
+  // ============================================================
+  const PAPER_MIN = { 1:20, 2:40, 3:30 };
+  const ANSWER_MS = 10000;                    // time to answer after the audio
+  // mk (saved after every change) = {papers, full, pi, phase:'intro'|'run', deadline, pos, played, auto, items:{p:[{id,o}]}, ans:{p:[]}, flag:{p:[]}}
+  let mk=null, mkq={}, mkTimer=null, mkGrid=false, mres=null, mresAll=false, wakeLock=null;
+  let m3={ state:'gate', until:0 };           // listening paper: gate -> play -> answer
+
+  const curP = () => mk.papers[mk.pi];
+  const saveMock = () => save(K.mock, mk);
+  const paperName = p => 'พาร์ท '+p+' '+PART_META[p].jp;
+
+  // drop questions that no longer exist, keeping items/answers/flags and the position aligned
+  function hydrateSet(rec){
+    const qs={};
+    rec.papers.forEach(p=>{
+      const rows=(rec.items[p]||[]).map((it,i)=>({ it, q:hydrateQ(qById,it), a:rec.ans[p][i], f:rec.flag&&rec.flag[p]?rec.flag[p][i]:0 }));
+      if(rec.pi!=null && rec.papers[rec.pi]===p){ const cut=rows.slice(0,rec.pos).filter(o=>!o.q).length; rec.pos-=cut; if(rec.played>=0) rec.played-=cut; }
+      const ok=rows.filter(o=>o.q);
+      rec.items[p]=ok.map(o=>o.it); rec.ans[p]=ok.map(o=>o.a); if(rec.flag) rec.flag[p]=ok.map(o=>o.f); qs[p]=ok.map(o=>o.q);
+    });
+    return qs;
+  }
+  function restoreMock(){
+    const r=load(K.mock,null); if(!r) return;
+    try{
+      mkq=hydrateSet(r); if(!r.papers[r.pi] || r.papers.some(p=>!mkq[p].length)) throw new Error('empty paper');
+      mk=r; mk.pos=Math.max(0,Math.min(mk.pos,mkq[curP()].length-1));
+    }catch(e){ mk=null; mkq={}; dropKey(K.mock); return; }
+    if(mk.phase!=='run') return;             // between papers: the home screen offers to continue
+    if(Date.now()>=mk.deadline) submitPaper(true,true);
+    else { startMockTimer(); st.screen='mock'; }
+  }
+  function askMock(papers){
+    if(!mk){ newMock(papers); return; }
+    dialog('มีข้อสอบจำลองที่ทำค้างไว้','ทำต่อจากเดิม หรือทิ้งชุดเดิมแล้วเริ่มใหม่',[['ทำต่อจากเดิม',enterMock,'main'],['ทิ้งชุดเดิม เริ่มใหม่',()=>{ dropMock(); newMock(papers); },'bad'],['ยกเลิก',null]]);
+  }
+  function newMock(papers){
+    const items=composeMock(BANK,papers,load(K.used,[]));
+    const ps=papers.filter(p=>items[p].length);
+    if(!ps.length){ toast('ยังไม่มีข้อสอบสำหรับพาร์ทนี้'); return; }
+    const ans={},flag={}; ps.forEach(p=>{ ans[p]=items[p].map(()=>-1); flag[p]=items[p].map(()=>0); });
+    mk={ papers:ps, full:ps.length===3, pi:0, phase:'intro', deadline:0, pos:0, played:-1, auto:false, items, ans, flag };
+    mkq=hydrateSet(mk); saveMock(); go('mock');
+  }
+  function dropMock(){ stopMockTimer(); cancelSeq(); m3={ state:'gate', until:0 }; keepAwake(false); mk=null; mkq={}; dropKey(K.mock); }
+  function enterMock(){
+    if(!mk) return;
+    m3={ state:'gate', until:0 }; mkGrid=false; st.screen='mock';
+    if(mk.phase==='run' && Date.now()>=mk.deadline) submitPaper(true); else render();
+  }
+  function leaveMock(){ cancelSeq(); m3={ state:'gate', until:0 }; keepAwake(false); go('home'); } // the clock keeps running
+  function startPaper(){
+    const p=curP(), ids=mk.items[p].map(o=>o.id), now={}; ids.forEach(id=>{ now[id]=1; });
+    save(K.used, load(K.used,[]).filter(id=>!now[id]).concat(ids).slice(-400));
+    mk.phase='run'; mk.deadline=Date.now()+PAPER_MIN[p]*60000; mk.pos=0; mk.played=-1; mkGrid=false; m3={ state:'gate', until:0 };
+    saveMock(); startMockTimer();
+    if(p===3) startListen(); else render();
+  }
+  function stopMockTimer(){ if(mkTimer){ clearInterval(mkTimer); mkTimer=null; } }
+  function startMockTimer(){ stopMockTimer(); mkTimer=setInterval(mockTick,250); }
+  function mockTick(){
+    if(!mk || mk.phase!=='run'){ stopMockTimer(); return; }
+    const left=mk.deadline-Date.now(), el=$('mock-timer');
+    if(left<=0){ submitPaper(true); return; }
+    if(el){ el.textContent=fmtTime(left); if(left<=60000) el.style.color='#e8557f'; }
+    if(m3.state==='answer'){
+      const c=$('m3-count'); if(c) c.textContent=Math.max(0,Math.ceil((m3.until-Date.now())/1000));
+      if(Date.now()>=m3.until) nextListen();
+    }
+  }
+  function submitPaper(auto, booting){
+    if(!mk || mk.phase!=='run') return;
+    const p=curP(), rows=mkq[p].map((q,i)=>[q,mk.ans[p][i]]), here=booting||st.screen==='mock';
+    stopMockTimer(); cancelSeq(); if(here) closeDialog(); mkGrid=false; m3={ state:'gate', until:0 }; keepAwake(false);
+    mk.pi++; mk.pos=0; mk.played=-1; mk.phase='intro'; mk.auto=!!auto;
+    const done=mk.pi>=mk.papers.length;
+    if(done) finishMock(); else saveMock();
+    recordAnswers(rows);                      // unanswered counts as wrong
+    if(here) st.screen=done?'mock-result':'mock';
+    else toast('หมดเวลา '+paperName(p)+' ระบบส่งคำตอบให้แล้ว');
+    if(!booting && (here || st.screen==='home')) render();
+  }
+  function finishMock(){
+    const rec={ ts:Date.now(), full:mk.full, papers:mk.papers, items:mk.items, ans:mk.ans };
+    mres=mockResult(rec); mresAll=false;
+    const h=load(K.mhist,[]); h.push({ ts:rec.ts, full:rec.full, papers:rec.papers, per:mres.per, types:mres.types, lang:mres.lang, listen:mres.listen, total:mres.total });
+    save(K.mhist,h.slice(-50)); save(K.mlast,rec); mk=null; mkq={}; dropKey(K.mock);
+  }
+  function mockResult(rec){
+    const qs=hydrateSet(rec), per={}, types={}, list=[];
+    rec.papers.forEach(p=>{ per[p]={c:0,t:0}; qs[p].forEach((q,i)=>{ const ok=rec.ans[p][i]===q.a?1:0, k=typeKey(q); types[k]=types[k]||{c:0,t:0};
+      per[p].t++; per[p].c+=ok; types[k].t++; types[k].c+=ok; list.push({ q, sel:rec.ans[p][i], no:i+1, p }); }); });
+    // the /120 section covers papers 1+2, so it is only estimated when both were taken
+    const lang=per[1]&&per[2]&&per[1].t&&per[2].t ? Math.round((per[1].c+per[2].c)/(per[1].t+per[2].t)*120) : null;
+    const listen=per[3]&&per[3].t ? Math.round(per[3].c/per[3].t*60) : null;
+    return { full:rec.full, papers:rec.papers, per, types, list, lang, listen, total:lang!=null&&listen!=null?lang+listen:null };
+  }
+
+  // ---- papers 1-2 ----
+  function mockPick(i){ mk.ans[curP()][mk.pos]=i; saveMock(); render(); }
+  function mockGo(i){ mk.pos=Math.max(0,Math.min(mkq[curP()].length-1,i)); mkGrid=false; saveMock(); render(); }
+  function askSubmit(){
+    const un=mk.ans[curP()].filter(a=>a<0).length;
+    dialog('ส่งคำตอบพาร์ทนี้?', un?`ยังไม่ได้ตอบ <b style="color:#e8557f;">${un} ข้อ</b> ข้อที่ไม่ตอบนับเป็นผิด ส่งแล้วกลับมาแก้ไม่ได้`:'ตอบครบทุกข้อแล้ว ส่งแล้วกลับมาแก้ไม่ได้',[['กลับไปทำต่อ',null,'main'],['ส่งคำตอบ',()=>submitPaper(false)]]);
+  }
+  function askLeave(){
+    dialog('ออกจากการสอบ?','ถ้าออกไว้ก่อน คำตอบยังอยู่ แต่เวลาจะเดินต่อ'+(curP()===3?' และข้อที่กำลังฟังจะไม่เล่นซ้ำ':''),[['ทำข้อสอบต่อ',null,'main'],['ออกไว้ก่อน',leaveMock],['ทิ้งข้อสอบชุดนี้',()=>{ dropMock(); go('exam-setup'); },'bad']]);
+  }
+
+  // ---- paper 3: one-way, audio once ----
+  function keepAwake(want){ // stop the phone from locking in the middle of the audio
+    try{
+      if(!want){ if(wakeLock){ wakeLock.release().catch(()=>{}); wakeLock=null; } return; }
+      if(navigator.wakeLock) navigator.wakeLock.request('screen').then(l=>{ if(m3.state==='gate') l.release().catch(()=>{}); else wakeLock=l; }).catch(()=>{});
+    }catch(e){}
+  }
+  const nextUnheard = () => mk.played===mk.pos ? mk.pos+1 : mk.pos; // a question whose audio already started is not repeated
+  function startListen(){ // must run inside a tap: iOS only allows speech after a user gesture
+    const at=nextUnheard();
+    if(at>=mkq[3].length){ submitPaper(false); return; }
+    mk.pos=at; playCurrent(); keepAwake(true);
+  }
+  function playCurrent(){
+    const at=mk.pos; mk.played=at; m3={ state:'play', until:0 }; saveMock();
+    speakSeq(listenItems(mkq[3][at]), 0.9, ()=>{
+      if(!mk || mk.phase!=='run' || curP()!==3 || mk.pos!==at || m3.state!=='play') return;
+      m3={ state:'answer', until:Date.now()+ANSWER_MS }; if(st.screen==='mock') render();
+    });
+    render();
+  }
+  function nextListen(){
+    if(!mk || m3.state!=='answer') return;
+    if(mk.pos+1>=mkq[3].length){ submitPaper(false); return; }
+    mk.pos++; playCurrent();
+  }
+  function voiceWarn(){
+    if(window.speechSynthesis){ if(!jaVoice) pickVoice(); if(jaVoice) return ''; }
+    return `<div style="background:#fff7e8;border:1px solid #f5e0b5;border-radius:14px;padding:12px 14px;margin-bottom:14px;font-size:13px;color:#8a6410;line-height:1.7;text-align:left;">⚠️ เครื่องนี้ไม่พบเสียงภาษาญี่ปุ่น เสียงอาจเงียบหรืออ่านผิด<br>iPhone: ตั้งค่า › การช่วยการเข้าถึง › เนื้อหาที่พูด › เสียง › ภาษาญี่ปุ่น<br>Windows: ตั้งค่า › เวลาและภาษา › เสียงพูด › เพิ่มเสียง<br>ลงเสียงแล้วเปิดแอพใหม่</div>`;
+  }
+
+  function viewMock(){ return mk.phase==='intro' ? viewMockIntro() : mkGrid && curP()!==3 ? viewMockGrid() : viewMockQ(); }
+
+  function viewMockIntro(){
+    const p=curP(), n=mkq[p].length, pm=PART_META[p], prev=mk.pi>0?mk.papers[mk.pi-1]:null, keys=drillKeys(), tried=keys.filter(k=>(stats[k]||[]).length).length;
+    const kinds=TYPES.filter(t=>t.part===p).map(t=>({ t, c:mkq[p].filter(q=>typeInfo(q)===t).length })).filter(o=>o.c)
+      .map(o=>`<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#6b6480;padding:5px 0;"><span>${o.t.th} <span style="font-size:12px;">${o.t.jp}</span></span><b style="white-space:nowrap;">${o.c} ข้อ</b></div>`).join('');
+    return `<div class="scroll" style="position:absolute;inset:0;overflow-y:auto;padding:36px 22px 30px;">
+      ${headBar('mk-home', mk.full?'จำลองสอบจริงเต็มชุด':'จำลองสอบ '+pm.jp)}
+      ${prev?`<div style="background:#eefaf4;border-radius:14px;padding:12px 14px;margin-bottom:14px;font-size:14px;font-weight:600;color:#2a9a70;">${mk.auto?'หมดเวลา ':''}ส่ง${paperName(prev)} แล้ว · พักได้ ยังไม่เริ่มจับเวลา</div>`
+        :tried<Math.min(10,keys.length)?`<div style="background:#f2eefb;border-radius:14px;padding:12px 14px 4px;margin-bottom:14px;font-size:14px;color:#443c54;line-height:1.7;">เคยฝึกแล้ว ${tried} จาก ${keys.length} แบบโจทย์ ถ้าฝึกทีละแบบก่อน จะรู้วิธีทำตอนเจอข้อสอบจริง<br><button id="mk-drill" style="${LINK}padding-left:0;font-size:14px;">ไปฝึกทีละแบบโจทย์ ›</button></div>`:''}
+      <div style="background:#fff;border:1px solid #f1ebfb;border-radius:22px;padding:22px 20px;margin-bottom:16px;box-shadow:0 14px 30px -20px rgba(124,107,214,.5);">
+        <div style="font-size:13px;font-weight:700;color:#7c6bd6;">พาร์ท ${p}</div>
+        <div style="font-size:24px;font-weight:800;color:#443c54;">${pm.jp}</div>
+        <div style="font-size:14px;color:#6b6480;margin:2px 0 14px;">${pm.th}</div>
+        <div style="display:flex;gap:10px;margin-bottom:12px;">
+          <div style="flex:1;background:#f2eefb;border-radius:14px;padding:10px;text-align:center;"><div style="font-size:22px;font-weight:800;color:#7c6bd6;">${n}</div><div style="font-size:12px;color:#6b6480;">ข้อ</div></div>
+          <div style="flex:1;background:#fff1f5;border-radius:14px;padding:10px;text-align:center;"><div style="font-size:22px;font-weight:800;color:#e8557f;">${PAPER_MIN[p]}</div><div style="font-size:12px;color:#6b6480;">นาที</div></div>
+        </div>
+        ${kinds}
+      </div>
+      ${p===3?voiceWarn():''}
+      <div style="font-size:13px;color:#6b6480;line-height:1.8;margin-bottom:16px;">${p===3?'เสียงเล่นข้อละครั้งเดียว ย้อนกลับไม่ได้ หลังเสียงจบมีเวลาตอบ 10 วินาที เปิดเสียงเครื่องและปิดโหมดเงียบก่อนเริ่ม':'ข้ามข้อ ย้อนกลับ และปักธงข้อที่ไม่แน่ใจได้ หมดเวลาแล้วระบบส่งให้เอง'}<br>เฉลยจะแสดงหลังจบทั้งหมด · ปิดแอพกลางคันได้ แต่เวลาเดินต่อ</div>
+      <button id="mk-start" style="${BTN_MAIN}">${p===3?'▶ เริ่มฟัง':'เริ่มจับเวลา'}</button>
+      <button id="mk-drop" style="${BTN_SOFT}background:none;color:#6b6480;margin-top:6px;">ทิ้งข้อสอบชุดนี้</button>
+    </div>`;
+  }
+  function mockHead(p){
+    return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
+        <button id="mk-close" aria-label="ออก" style="cursor:pointer;width:44px;height:44px;border-radius:13px;background:#fff;border:1px solid #f0eafa;font-size:16px;color:#6b6480;flex-shrink:0;">✕</button>
+        <div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:800;color:#443c54;">${PART_META[p].jp}</div><div style="font-size:12px;color:#6b6480;">${PART_META[p].th}</div></div>
+        <div id="mock-timer" style="font-size:16px;font-weight:800;color:#7c6bd6;background:#f2eefb;padding:8px 12px;border-radius:12px;min-width:66px;text-align:center;">${fmtTime(mk.deadline-Date.now())}</div>
+      </div>`;
+  }
+  function viewMockGrid(){
+    const p=curP(), un=mk.ans[p].filter(a=>a<0).length;
+    const cells=mkq[p].map((q,i)=>{ const a=mk.ans[p][i]>=0, f=mk.flag[p][i];
+      return `<button class="mk-cell" data-i="${i}" style="cursor:pointer;position:relative;height:48px;border-radius:13px;font-size:15px;font-weight:700;border:2px solid ${i===mk.pos?'#443c54':a?'#7c6bd6':'#e6dff5'};background:${a?'#7c6bd6':'#fff'};color:${a?'#fff':'#6b6480'};">${i+1}${f?'<span style="position:absolute;top:-7px;right:-4px;font-size:15px;">🚩</span>':''}</button>`; }).join('');
+    return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;padding:36px 20px 20px;">
+      ${mockHead(p)}
+      <div class="scroll" style="flex:1;overflow-y:auto;">
+        <div style="font-size:14px;color:#6b6480;margin-bottom:16px;">ตอบแล้ว ${mk.ans[p].length-un} · ยังไม่ตอบ ${un} · ปักธง ${mk.flag[p].filter(Boolean).length}</div>
+        <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:10px;padding-right:4px;">${cells}</div>
+      </div>
+      <button id="mk-submit" style="${BTN_MAIN}margin-top:12px;">ส่งคำตอบพาร์ทนี้</button>
+      <button id="mk-back" style="${BTN_SOFT}margin-top:8px;">กลับไปข้อ ${mk.pos+1}</button>
+    </div>`;
+  }
+  function viewMockQ(){
+    const p=curP(), listen=p===3, n=mkq[p].length;
+    if(listen && m3.state==='gate'){ const at=nextUnheard(), over=at>=n, fresh=mk.played<0;
+      return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;padding:36px 20px 20px;">${mockHead(p)}
+        <div style="flex:1;display:flex;flex-direction:column;justify-content:center;text-align:center;">
+          <div style="font-size:52px;">🎧</div><div style="font-size:19px;font-weight:700;color:#443c54;margin:10px 0 6px;">${over?'ฟังครบทุกข้อแล้ว':fresh?'พร้อมแล้วกดเริ่มฟัง':'ทำต่อที่ข้อ '+(at+1)+' / '+n}</div>
+          <div style="font-size:13px;color:#6b6480;margin-bottom:18px;line-height:1.7;">เสียงเล่นข้อละครั้งเดียว ข้อที่เล่นไปแล้วไม่เล่นซ้ำ</div>${voiceWarn()}
+          <button id="mk-listen" style="${BTN_MAIN}">${over?'ส่งคำตอบ':fresh?'▶ เริ่มฟัง':'▶ ฟังต่อ'}</button></div></div>`; }
+    const q=mkq[p][mk.pos], t=typeInfo(q), sel=mk.ans[p][mk.pos], hide=spokenOnly(q);
+    const ins=mk.pos===0||typeKey(mkq[p][mk.pos-1])!==t.key?insBox(t.key,{}):''; // like the real paper: once per type, Japanese only
+    const choices=q.choices.map((c,i)=>{ const on=sel===i;
+      return `<button class="mk-ch" data-i="${i}" style="cursor:pointer;text-align:${hide?'center':'left'};width:100%;min-height:${hide?60:52}px;border:2px solid ${on?'#7c6bd6':'#eee6fb'};background:${on?'#f2eefb':'#fff'};color:#443c54;font-size:${hide?24:16}px;font-weight:${on||hide?700:500};padding:12px 16px;border-radius:16px;margin-bottom:10px;${JPF}">${hide?i+1:`<span style="color:${on?'#7c6bd6':'#6b6480'};font-weight:800;margin-right:10px;">${i+1}</span>${jp(q,c)}`}</button>`; }).join('');
+    const play=m3.state==='play';
+    const body = !listen ? passageBox(q)+`<div style="font-size:19px;font-weight:600;color:#3a3350;line-height:1.8;margin-bottom:18px;${JPF}">${questionHtml(q)}</div>`
+      : (q.type==='utterance'?`<div style="margin-bottom:14px;">${questionHtml(q)}</div>`:'')
+        +`<div style="text-align:center;background:${play?'#eafaf3':'#fff7e8'};border-radius:16px;padding:14px;margin-bottom:16px;font-size:15px;font-weight:700;color:${play?'#2a9a70':'#8a6410'};">${play?'🔊 กำลังเล่นเสียง…':'เลือกคำตอบ เหลือ <span id="m3-count">'+Math.max(0,Math.ceil((m3.until-Date.now())/1000))+'</span> วินาที'}</div>`;
+    const last=mk.pos+1>=n, fl=mk.flag[p][mk.pos], nav='cursor:pointer;border:none;min-height:50px;border-radius:16px;font-size:14px;font-weight:700;';
+    const foot = listen
+      ? `<button id="mk-lnext" ${play?'disabled':''} style="${play?BTN+'background:#e6dff5;color:#6b6480;font-size:15px;':BTN_MAIN}margin-top:12px;">${play?'รอเสียงจบก่อน':last?'จบพาร์ทการฟัง':'ข้อถัดไป →'}</button>`
+      : `<div style="display:flex;gap:8px;margin-top:12px;">
+          <button id="mk-prev" ${mk.pos?'':'disabled'} aria-label="ข้อก่อนหน้า" style="${nav}width:50px;background:#f2eefb;color:#7c6bd6;opacity:${mk.pos?1:.4};">‹</button>
+          <button id="mk-flag" style="${nav}flex:1;background:${fl?'#fff1f5':'#f2eefb'};color:${fl?'#e8557f':'#7c6bd6'};">🚩 ${fl?'เอาออก':'ปักธง'}</button>
+          <button id="mk-grid" style="${nav}flex:1;background:#f2eefb;color:#7c6bd6;">ดูทุกข้อ</button>
+          <button id="mk-next" style="${nav}flex:1.2;background:linear-gradient(135deg,#8a76e8,#b58fe6);color:#fff;">${last?'ส่ง':'ถัดไป ›'}</button>
+        </div>`;
+    return `<div style="position:absolute;inset:0;display:flex;flex-direction:column;padding:36px 20px 20px;">
+      ${mockHead(p)}
+      <div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;margin-bottom:12px;"><span style="color:#6b6480;font-weight:600;">${t.jp}</span><b style="color:#7c6bd6;white-space:nowrap;">ข้อ ${mk.pos+1} / ${n}</b></div>
+      <div class="scroll" data-keep="m${p}-${mk.pos}" style="flex:1;overflow-y:auto;">${ins}${body}${choices}</div>
+      ${foot}
+    </div>`;
+  }
+
+  function viewMockResult(){
+    const r=mres, right=r.list.filter(o=>o.sel===o.q.a).length;
+    const pass=r.full && r.total!=null && r.total>=PASS.total && r.lang>=PASS.lang && r.listen>=PASS.listen;
+    const papers=r.papers.map(p=>`<div style="display:flex;justify-content:space-between;gap:10px;font-size:14px;font-weight:700;color:#443c54;padding:10px 0 4px;"><span>${PART_META[p].jp} <span style="font-size:12px;font-weight:500;color:#6b6480;">${PART_META[p].th}</span></span><span>${r.per[p].c}/${r.per[p].t}</span></div>`
+      +TYPES.filter(t=>t.part===p&&r.types[t.key]).map(t=>{ const x=r.types[t.key]; return `<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#6b6480;padding:3px 0 3px 10px;"><span>${t.th}</span><span>${x.c}/${x.t}</span></div>`; }).join('')).join('');
+    let g='';
+    if(r.lang!=null) g+=gauge({ title:'ความรู้ภาษา + การอ่าน', val:r.lang, max:120, min:PASS.lang });
+    if(r.listen!=null) g+=gauge({ title:'การฟัง', val:r.listen, max:60, min:PASS.listen });
+    if(r.full && r.total!=null) g+=gauge({ title:'รวม', val:r.total, max:180, min:PASS.total });
+    if(r.lang==null && (r.per[1]||r.per[2])) g+=`<div style="font-size:13px;color:#6b6480;line-height:1.7;margin-bottom:10px;">คะแนนส่วนความรู้ภาษา + การอ่าน (เต็ม 120) คิดจากพาร์ท 1 และ 2 รวมกัน รอบนี้ทำพาร์ทเดียว จึงยังเทียบขั้นต่ำไม่ได้</div>`;
+    let lastG=null;
+    const cards=r.list.map((o,i)=>({o,i})).filter(x=>mresAll||x.o.sel!==x.o.q.a).map(({o,i})=>{ const same=o.q.group&&o.q.group===lastG; lastG=o.q.group||null;
+      return reviewCard(o.q,{ sel:o.sel, replay:i, noPassage:same, label:`${PART_META[o.p].jp} ข้อ ${o.no} · ${typeInfo(o.q).th}${same?' · เนื้อเรื่องเดียวกับข้อบน':''}` }); }).join('');
+    const tab=(id,on,txt)=>`<button id="${id}" style="cursor:pointer;border:none;flex:1;min-height:44px;border-radius:14px;font-size:14px;font-weight:700;background:${on?'#7c6bd6':'#f2eefb'};color:${on?'#fff':'#7c6bd6'};">${txt}</button>`;
+    return `<div class="scroll" data-keep="mres" style="position:absolute;inset:0;overflow-y:auto;padding:36px 22px 30px;">
+      ${headBar('mr-home', r.full?'ผลสอบจำลองเต็มชุด':'ผลสอบจำลองบางพาร์ท')}
+      <div style="text-align:center;margin-bottom:16px;"><div style="font-size:34px;font-weight:900;color:#443c54;">${right} <span style="font-size:18px;color:#6b6480;">/ ${r.list.length} ข้อ</span></div>
+        ${r.full&&r.total!=null?`<div style="display:inline-block;margin-top:6px;font-size:14px;font-weight:700;color:${pass?'#2a9a70':'#e8557f'};background:${pass?'#eafaf3':'#fff1f5'};padding:7px 16px;border-radius:14px;">${pass?'ประมาณการ: ถึงเกณฑ์ผ่าน':'ประมาณการ: ยังไม่ถึงเกณฑ์ผ่าน'}</div>`:''}</div>
+      <div style="background:#fff;border:1px solid #f1ebfb;border-radius:18px;padding:16px;margin-bottom:14px;">
+        <div style="font-size:14px;font-weight:700;color:#443c54;margin-bottom:12px;">ประมาณการ ไม่ใช่คะแนนจริง</div>${g}
+        <div style="font-size:12px;color:#6b6480;line-height:1.7;">คิดจาก % ที่ตอบถูก × คะแนนเต็มของส่วนนั้น JLPT จริงใช้คะแนนปรับสเกล จึงแปลงจากจำนวนข้อตรงๆ ไม่ได้ · เกณฑ์ผ่านจริง: รวม 80/180 และแต่ละส่วนต้องถึงขั้นต่ำ 38/120 กับ 19/60</div></div>
+      <div style="background:#fff;border:1px solid #f1ebfb;border-radius:18px;padding:8px 16px 14px;margin-bottom:18px;"><div style="font-size:12px;color:#6b6480;padding-top:8px;">จำนวนข้อที่ตอบถูก</div>${papers}</div>
+      <div style="font-size:15px;font-weight:700;color:#443c54;margin-bottom:10px;">ทบทวนรายข้อ</div>
+      <div style="display:flex;gap:8px;margin-bottom:12px;">${tab('mr-wrong',!mresAll,`ผิด (${r.list.length-right})`)}${tab('mr-all',mresAll,`ทั้งหมด (${r.list.length})`)}</div>
+      ${cards||'<div style="text-align:center;font-size:14px;font-weight:700;color:#2a9a70;padding:16px 0;">ตอบถูกทุกข้อ</div>'}
+      <button id="mr-weak" style="${BTN_MAIN}margin:8px 0 10px;">ดูว่าอ่อนเรื่องไหน</button>
+      <button id="mr-home2" style="${BTN_SOFT}">กลับหน้าแรก</button>
+    </div>`;
+  }
+
+  // ============================================================
+  //  MISTAKE NOTEBOOK
+  // ============================================================
+  let nbOpen=null;
+  function activeMistakes(){ return Object.keys(mistakes).filter(id=>qById[id]&&mistakeActive(mistakes[id])).map(id=>({ q:qById[id], m:mistakes[id] })); }
+  function lapsedWords(){ const o=[]; WORDS.forEach((w,i)=>{ const c=card(i); if(c&&c.l>=2) o.push(i); }); return o.sort((a,b)=>card(b).l-card(a).l).slice(0,30); }
+  function practiseMistakes(){
+    const today=localDay(), waiting=m=>m.right>0&&localDay(m.last)===today?1:0; // already right today: a second try today does not count
+    const list=activeMistakes().sort((a,b)=>waiting(a.m)-waiting(b.m) || b.m.wrong-a.m.wrong || a.m.last-b.m.last).slice(0,15);
+    startPractice(list.map(o=>o.q), { back:'notebook', title:'ฝึกข้อที่ผิด' });
+  }
+  function viewNotebook(){
+    const act=activeMistakes(), solved=Object.keys(mistakes).filter(id=>qById[id]).length-act.length;
+    const groups=TYPES.map(t=>({ t, l:act.filter(o=>typeKey(o.q)===t.key) })).concat([{ t:{ th:'อื่นๆ', jp:'' }, l:act.filter(o=>!TYPE_BY[typeKey(o.q)]) }]).filter(g=>g.l.length);
+    const rows=groups.map(g=>`<div style="font-size:14px;font-weight:700;color:#443c54;margin:16px 0 8px;">${g.t.th} <span style="font-size:12px;color:#6b6480;font-weight:500;">${g.t.jp}</span> <span style="font-size:12px;color:#e8557f;">${g.l.length} ข้อ</span></div>`
+      +g.l.map(({q,m})=>{ const open=nbOpen===q.id, title=q.type==='utterance'?(q.emoji||'')+' '+(q.scene||''):q.type==='response'?String(q.script||'').replace(/^[MF]\s*[:：]\s*/,''):q.type==='text-grammar'?q.q+' '+oneLine(q.passage):oneLine(q.q);
+        return `<button class="nb-row" data-id="${esc(q.id)}" style="cursor:pointer;width:100%;min-height:52px;text-align:left;border:1px solid #f1ebfb;background:${open?'#f2eefb':'#fff'};border-radius:14px;padding:10px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px;">
+          <span style="flex:1;min-width:0;"><span style="display:block;font-size:15px;color:#3a3350;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${JPF}">${esc(title)}</span><span style="font-size:12px;color:#6b6480;">ผิด ${m.wrong} ครั้ง${m.right?' · ตอบถูกแล้ว 1 วัน ต้องถูกอีกวัน':''}</span></span>
+          <span style="color:#8a83a0;font-size:16px;">${open?'▴':'▾'}</span></button>${open?reviewCard(q,{ selText:m.lastSel, replay:esc(q.id) }):''}`; }).join('')).join('');
+    const lw=lapsedWords();
+    const words=lw.length?`<div style="font-size:16px;font-weight:700;color:#443c54;margin:26px 0 10px;">คำศัพท์ที่พลาดบ่อย</div>
+      ${lw.map(i=>{ const w=WORDS[i]; return `<div style="display:flex;align-items:center;gap:12px;background:#fff;border:1px solid #f1ebfb;border-radius:14px;padding:8px 12px;margin-bottom:8px;">
+        <div style="flex:1;min-width:0;"><div style="font-size:18px;font-weight:700;color:#3a3350;${JPF}">${esc(w.k)} <span style="font-size:13px;font-weight:500;color:#6b6480;">${w.k===w.h?'':esc(w.h)}</span></div><div style="font-size:13px;color:#6b6480;">${esc(w.th)}</div></div>
+        <span style="font-size:12px;font-weight:700;color:#e8557f;white-space:nowrap;">พลาด ${card(i).l}</span>
+        <button class="rev-play" data-i="${i}" aria-label="ฟังคำ" style="cursor:pointer;border:none;width:44px;height:44px;border-radius:50%;background:#f0ebfb;color:#7c6bd6;display:flex;align-items:center;justify-content:center;flex-shrink:0;">${spk(18)}</button></div>`; }).join('')}
+      <button id="nb-words" style="${BTN_SOFT}margin-top:4px;">ทวนคำเหล่านี้</button>`:'';
+    return `<div class="scroll" data-keep="nb" style="position:absolute;inset:0;overflow-y:auto;padding:36px 22px 40px;">
+      ${headBar('nb-back','สมุดข้อผิด','ตอบถูก 2 ครั้งติดกันคนละวัน ข้อนั้นจะออกจากสมุด')}
+      <div style="font-size:14px;color:#6b6480;margin-bottom:12px;">ค้างอยู่ <b style="color:#e8557f;">${act.length}</b> ข้อ · แก้ได้แล้ว <b style="color:#2a9a70;">${solved}</b> ข้อ</div>
+      ${act.length?`<button id="nb-go" style="${BTN_MAIN}">ฝึกข้อที่ผิด ${Math.min(15,act.length)} ข้อ</button>`:'<div style="background:#fff;border:1px solid #f1ebfb;border-radius:18px;padding:22px;text-align:center;font-size:14px;color:#6b6480;line-height:1.8;">ยังไม่มีข้อผิดค้างอยู่<br>ข้อที่ตอบผิดตอนฝึกหรือสอบจะมาอยู่ที่นี่เอง</div>'}
+      ${rows}${words}
+    </div>`;
+  }
+
+  // ============================================================
+  //  WEAKNESS SCREEN
+  // ============================================================
+  const MIN_N=8;                              // below this many answers a percentage means little
+  function weakRows(){
+    const rank=o=>o.n>=MIN_N?0:o.n?1:2;
+    return TYPES.map(t=>{ const a=stats[t.key]||[]; return { t, n:a.length, acc:accOf(a) }; }).sort((a,b)=>rank(a)-rank(b) || (a.acc-b.acc) || b.t.n-a.t.n);
+  }
+  function weakAdvice(rows){ // -> {key, text}
+    const avail=rows.filter(o=>ofType(o.t.key).length), w=avail.filter(o=>o.n>=MIN_N)[0], thin=avail.filter(o=>o.n<MIN_N).sort((a,b)=>b.t.n-a.t.n)[0];
+    if(w && w.acc<.8) return { key:w.t.key, text:`ตอนนี้อ่อนที่สุดคือ "${w.t.th}" ถูก ${Math.round(w.acc*100)}% จาก ${w.n} ข้อล่าสุด ฝึกเรื่องนี้ก่อน` };
+    if(thin) return { key:thin.t.key, text:`ฝึก "${thin.t.th}" ก่อน เพราะยังมีข้อมูลน้อย และชุดจำลองมีแบบนี้ ${thin.t.n} ข้อ` };
+    return w ? { key:w.t.key, text:`ทุกแบบถูก 80% ขึ้นไปแล้ว ฝึก "${w.t.th}" เพิ่มเพื่อรักษาระดับ` } : null;
+  }
+  function viewWeak(){
+    const rows=weakRows(), adv=weakAdvice(rows), ref=load(K.real,{})||{};
+    const L=sectionEst(stats,[1,2],120), S=sectionEst(stats,[3],60);
+    const note=e=>e.val==null?'ยังไม่มีข้อมูล ทำข้อสอบก่อน':e.types<e.all?`คิดจาก ${e.types} ใน ${e.all} แบบข้อที่เคยทำ`:'';
+    const list=rows.map(o=>{ const p=o.acc==null?0:Math.round(o.acc*100), thin=o.n<MIN_N, col=thin?'#b9b0cc':p>=80?'#34b183':p>=60?'#e0a020':'#ff6f9c';
+      return `<div style="padding:10px 0;border-bottom:1px solid #f4eefb;">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;"><span style="font-size:14px;font-weight:600;color:#443c54;">${o.t.th} <span style="font-size:12px;color:#6b6480;font-weight:500;">${o.t.jp}</span></span><b style="font-size:14px;color:${thin?'#6b6480':'#443c54'};">${o.n?p+'%':'–'}</b></div>
+        <div style="height:7px;background:#efeafa;border-radius:4px;overflow:hidden;margin:6px 0 4px;"><div style="height:100%;width:${p}%;background:${col};"></div></div>
+        <div style="font-size:12px;color:#6b6480;">${o.n?'จาก '+o.n+' ข้อล่าสุด':'ยังไม่เคยทำ'}${o.n&&thin?' · ข้อมูลยังน้อย':''}</div></div>`; }).join('');
+    const inp=(id,label,max,v)=>`<label style="flex:1;font-size:13px;color:#6b6480;">${label}<input id="${id}" type="number" inputmode="numeric" min="0" max="${max}" value="${v==null?'':+v}" placeholder="0–${max}" style="display:block;width:100%;height:46px;margin-top:6px;border:1px solid #e6dff5;border-radius:12px;padding:0 12px;font-size:16px;font-family:inherit;color:#443c54;background:#fff;"></label>`;
+    return `<div class="scroll" data-keep="weak" style="position:absolute;inset:0;overflow-y:auto;padding:36px 22px 40px;">
+      ${headBar('wk-back','อ่อนเรื่องไหน')}
+      ${adv?`<div style="background:#f2eefb;border-radius:18px;padding:16px;margin-bottom:16px;"><div style="font-size:15px;font-weight:600;color:#443c54;line-height:1.7;margin-bottom:12px;">${adv.text}</div><button id="wk-go" data-key="${adv.key}" style="${BTN_MAIN}">ฝึกแบบนี้</button></div>`:''}
+      <div style="background:#fff;border:1px solid #f1ebfb;border-radius:18px;padding:16px;margin-bottom:16px;">
+        <div style="font-size:14px;font-weight:700;color:#443c54;margin-bottom:12px;">ประมาณการ ไม่ใช่คะแนนจริง</div>
+        ${gauge({ title:'ความรู้ภาษา + การอ่าน', val:L.val, max:120, min:PASS.lang, ref:ref.lang, note:note(L) })}
+        ${gauge({ title:'การฟัง', val:S.val, max:60, min:PASS.listen, ref:ref.listen, note:note(S) })}
+        <div style="font-size:12px;color:#6b6480;line-height:1.7;">คิดจากความแม่นของแต่ละแบบข้อ ถ่วงตามจำนวนข้อในชุดจำลอง</div></div>
+      <div style="background:#fff;border:1px solid #f1ebfb;border-radius:18px;padding:12px 16px 6px;margin-bottom:16px;"><div style="font-size:14px;font-weight:700;color:#443c54;">ความแม่นแยกตามแบบข้อ</div>${list}</div>
+      <div style="background:#fff;border:1px solid #f1ebfb;border-radius:18px;padding:16px;">
+        <div style="font-size:14px;font-weight:700;color:#443c54;">คะแนนสอบจริงครั้งก่อน</div>
+        <div style="font-size:12px;color:#6b6480;margin:2px 0 12px;">ไม่ใส่ก็ได้ ใช้เป็นเส้นเทียบบนแถบด้านบน เก็บไว้ในเครื่องนี้เท่านั้น</div>
+        <div style="display:flex;gap:10px;margin-bottom:12px;">${inp('wk-lang','ภาษา + การอ่าน',120,ref.lang)}${inp('wk-listen','การฟัง',60,ref.listen)}</div>
+        <button id="wk-save" style="${BTN_SOFT}">บันทึกคะแนน</button></div>
+    </div>`;
+  }
+  function saveRealScore(){
+    const get=(id,max)=>{ const el=$(id), v=el.value.trim(); if(v==='') return el.validity&&el.validity.badInput?NaN:null; const n=Math.round(+v); return n>=0&&n<=max?n:NaN; };
+    const lang=get('wk-lang',120), listen=get('wk-listen',60);
+    if(Number.isNaN(lang)||Number.isNaN(listen)){ toast('ใส่คะแนน 0–120 และ 0–60'); return; }
+    if(save(K.real,{ lang, listen })) toast('บันทึกคะแนนแล้ว');
+    render();
+  }
+
+  // ============================================================
+  //  ABOUT
+  // ============================================================
+  function viewAbout(){
+    const sec=(t,b)=>`<div style="background:#fff;border:1px solid #f1ebfb;border-radius:18px;padding:16px;margin-bottom:12px;"><div style="font-size:15px;font-weight:700;color:#443c54;margin-bottom:6px;">${t}</div><div style="font-size:14px;color:#6b6480;line-height:1.8;">${b}</div></div>`;
+    return `<div class="scroll" style="position:absolute;inset:0;overflow-y:auto;padding:36px 22px 40px;">
+      ${headBar('ab-back','ที่มาของข้อมูล')}
+      ${sec('รายการคำศัพท์','JLPT ไม่ได้ประกาศรายการคำศัพท์อย่างเป็นทางการ รายการในแอพนี้อ้างอิงลิสต์ N5 ที่ใช้กันแพร่หลาย แล้วตรวจเทียบกับพจนานุกรม EDICT2 ของ EDRDG คำที่ออกสอบจริงจึงอาจไม่อยู่ในนี้')}
+      ${sec('คำแปลและประโยคตัวอย่าง','คำแปลไทยและประโยคตัวอย่างเขียนโดย AI แล้วตรวจแก้อีกรอบ อาจยังมีจุดผิดหลงเหลือ')}
+      ${sec('ข้อสอบ','ทุกข้อแต่งขึ้นใหม่ตามแนว JLPT ไม่ได้คัดลอกจากข้อสอบจริงหรือหนังสือเรียน คำสั่งภาษาญี่ปุ่นเขียนตามแนวที่มักเจอ ถ้อยคำในข้อสอบจริงอาจต่างเล็กน้อย')}
+      ${sec('เวลาและเกณฑ์ผ่าน','เวลาสอบ N5 คือ 20 / 40 / 30 นาที (ใช้ตั้งแต่ธันวาคม 2020) เกณฑ์ผ่านคือรวม 80 จาก 180 โดยความรู้ภาษา + การอ่านต้องได้อย่างน้อย 38 จาก 120 และการฟังอย่างน้อย 19 จาก 60 ข้อมูลจาก jlpt.jp')}
+      ${sec('จำนวนข้อ','จำนวนข้อของแต่ละแบบในชุดจำลองเป็นค่าโดยประมาณ ข้อสอบจริงแต่ละรอบอาจต่างกัน บทฟังแบบ 課題理解 และ ポイント理解 ในคลังตอนนี้สั้นกว่าข้อสอบจริง ใช้เป็นชุดอุ่นเครื่อง คะแนนฟังจึงอาจสูงเกินจริง')}
+      ${sec('คะแนนในแอพ','คะแนนที่แอพแสดงเป็นการประมาณจาก % ที่ตอบถูก JLPT จริงใช้คะแนนปรับสเกล จึงไม่ตรงกับคะแนนจริง')}
     </div>`;
   }
 
@@ -836,6 +1619,7 @@
   // ---------- render + wiring ----------
   function render(){
     const app=$('app');
+    const old=app.querySelector('[data-keep]'), keep=old?{ k:old.dataset.keep, y:old.scrollTop }:null; // same content redrawn: keep the scroll position
     if(st.screen==='home') app.innerHTML=viewHome();
     else if(st.screen==='decks') app.innerHTML=viewDecks();
     else if(st.screen==='study') app.innerHTML=viewStudy();
@@ -843,21 +1627,37 @@
     else if(st.screen==='exam-level') app.innerHTML=viewExamLevel();
     else if(st.screen==='exam-setup') app.innerHTML=viewExamSetup();
     else if(st.screen==='exam-q') app.innerHTML=viewExamQ();
-    else if(st.screen==='exam-result') app.innerHTML=viewExamResult();
+    else if(st.screen==='exam-result') app.innerHTML=ex.practice?viewPracticeResult():viewExamResult();
     else if(st.screen==='shadow') app.innerHTML=viewShadow();
+    else if(st.screen==='study-empty') app.innerHTML=viewStudyEmpty();
+    else if(st.screen==='drill-list') app.innerHTML=viewDrillList();
+    else if(st.screen==='glossary') app.innerHTML=viewGlossary();
+    else if(st.screen==='lesson') app.innerHTML=viewLesson();
+    else if(st.screen==='mock') app.innerHTML=viewMock();
+    else if(st.screen==='mock-result') app.innerHTML=viewMockResult();
+    else if(st.screen==='notebook') app.innerHTML=viewNotebook();
+    else if(st.screen==='weak') app.innerHTML=viewWeak();
+    else if(st.screen==='about') app.innerHTML=viewAbout();
+    if(keep){ const now=app.querySelector('[data-keep]'); if(now && now.dataset.keep===keep.k) now.scrollTop=keep.y; }
     wire();
   }
   function on(id,ev,fn){ const e=$(id); if(e) e.addEventListener(ev,fn); }
+  function each(sel,fn){ document.querySelectorAll(sel).forEach(el=>el.addEventListener('click',()=>fn(el))); }
   function wire(){
     if(st.screen==='home'){
       on('gear','click',openSheet);
-      on('cta','click',()=>go('decks'));
+      on('cta','click',()=>startDeck('n5'));
       on('seeall','click',()=>go('decks'));
       on('nav-exam','click',()=>go('exam-level'));
       on('nav-shadow','click',startShadow);
+      on('nav-drill','click',()=>go('drill-list'));
+      on('nav-notebook','click',()=>{ nbOpen=null; go('notebook'); });
+      on('nav-weak','click',()=>go('weak'));
+      on('mock-resume','click',enterMock);
       document.querySelectorAll('.deck-row').forEach(el=>el.addEventListener('click',()=>startDeck(el.dataset.deck)));
     } else if(st.screen==='decks'){
       on('back','click',()=>go('home'));
+      each('.dir-opt',el=>setDir(el.dataset.d));
       document.querySelectorAll('.deck-card').forEach(el=>el.addEventListener('click',()=>startDeck(el.dataset.deck)));
     } else if(st.screen==='study'){
       const w=curWord();
@@ -865,6 +1665,7 @@
       on('spk-word','click',()=>speak(w.k));
       on('spk-sent','click',()=>speak(w.ej));
       on('reveal','click',reveal);
+      on('dir-sw','click',()=>{ if(!exiting) setDir(settings.dir==='th-jp'?'jp-th':'th-jp'); });
       on('btn-dont','click',()=>fly(false));
       on('btn-know','click',()=>fly(true));
       bindCard();
@@ -878,16 +1679,82 @@
     } else if(st.screen==='exam-setup'){
       on('ex-back','click',()=>go('exam-level'));
       document.querySelectorAll('.ex-opt').forEach(el=>el.addEventListener('click',()=>startExam(+el.dataset.n)));
+      on('mk-full','click',()=>askMock([1,2,3]));
+      each('.mk-one',el=>askMock([+el.dataset.p]));
+      on('mk-last','click',()=>{ const r=load(K.mlast,null); if(!r) return; mres=mockResult(r); mresAll=false; go('mock-result'); });
     } else if(st.screen==='exam-q'){
       const q=ex.items[ex.pos];
-      on('ex-close','click',()=>{ stopExamTimer(); cancelSeq(); go('home'); });
+      on('ex-close','click',()=>{ stopExamTimer(); cancelSeq(); go(ex.practice?ex.practice.back:'home'); });
+      on('ins-th','click',()=>{ ex.ins=!ex.ins; render(); });
+      on('ex-slow','click',()=>playListening(q,0.7));
+      on('ex-script','click',()=>{ ex.script=!ex.script; render(); });
+      on('ex-lesson','click',()=>{ cancelSeq(); dr.key=ex.practice.drill; dr.step=0; dr.ins=false; dr.resume=true; go('lesson'); });
       on('ex-listen','click',()=>playListening(q));
       document.querySelectorAll('.ex-ch').forEach(el=>el.addEventListener('click',()=>selectChoice(+el.dataset.i)));
       on('ex-next','click',nextExam);
     } else if(st.screen==='exam-result'){
-      on('ex-again','click',()=>go('exam-setup'));
-      on('ex-home','click',()=>go('home'));
+      on('ex-again','click',()=>{ cancelSeq(); go('exam-setup'); });
+      on('ex-home','click',()=>{ cancelSeq(); go('home'); });
+      on('pr-more','click',()=>startDrill(ex.practice.drill,ex.practice.n));
+      on('pr-next','click',()=>openLesson($('pr-next').dataset.key));
+      on('pr-back','click',()=>{ cancelSeq(); go(ex.practice.back); });
       document.querySelectorAll('.rev-listen').forEach(el=>el.addEventListener('click',()=>playListening(ex.items[+el.dataset.i])));
+    } else if(st.screen==='study-empty'){
+      on('se-early','click',startEarly);
+      on('se-home','click',()=>go('home'));
+    } else if(st.screen==='drill-list'){
+      on('dl-back','click',()=>go('home'));
+      on('dl-words','click',()=>go('glossary'));
+      each('.dl-row',el=>openLesson(el.dataset.key));
+    } else if(st.screen==='glossary'){
+      on('gl-back','click',()=>{ cancelSeq(); go('drill-list'); });
+      each('.gl-play',el=>speak(window.JPFC_GUIDE.words[+el.dataset.i][0].replace(/[／\s]+/g,'、')));
+    } else if(st.screen==='lesson'){
+      const resume=()=>{ cancelSeq(); dr.resume=false; go('exam-q'); };
+      on('ls-back','click',()=>{ if(dr.resume) resume(); else { cancelSeq(); go(dr.back); } });
+      on('ls-resume','click',resume);
+      on('ins-th','click',()=>{ dr.ins=!dr.ins; render(); });
+      on('ins-play','click',()=>sayIns(dr.key));
+      on('ls-play','click',()=>speakSeq(listenItems(exampleQ(dr.key)),0.9));
+      on('ls-next','click',lessonStep);
+      on('ls-skip','click',()=>startDrill(dr.key,5));
+      each('.ls-go',el=>startDrill(dr.key,+el.dataset.n));
+    } else if(st.screen==='mock'){
+      on('mk-home','click',()=>go('home'));
+      on('mk-drill','click',()=>go('drill-list'));
+      on('mk-start','click',startPaper);
+      on('mk-drop','click',()=>dialog('ทิ้งข้อสอบชุดนี้?','จะไม่มีหน้าผลรวมของชุดนี้ แต่ข้อที่ผิดจากพาร์ทที่ส่งแล้วยังอยู่ในสมุดข้อผิด',[['ทำต่อ',null,'main'],['ทิ้ง',()=>{ dropMock(); go('exam-setup'); },'bad']]));
+      on('mk-close','click',askLeave);
+      each('.mk-ch',el=>mockPick(+el.dataset.i));
+      each('.mk-cell',el=>mockGo(+el.dataset.i));
+      on('mk-prev','click',()=>mockGo(mk.pos-1));
+      on('mk-next','click',()=>{ if(mk.pos+1>=mkq[curP()].length) askSubmit(); else mockGo(mk.pos+1); });
+      on('mk-flag','click',()=>{ const f=mk.flag[curP()]; f[mk.pos]=f[mk.pos]?0:1; saveMock(); render(); });
+      on('mk-grid','click',()=>{ mkGrid=true; render(); });
+      on('mk-back','click',()=>{ mkGrid=false; render(); });
+      on('mk-submit','click',askSubmit);
+      on('mk-listen','click',startListen);
+      on('mk-lnext','click',nextListen);
+    } else if(st.screen==='mock-result'){
+      const home=()=>{ cancelSeq(); go('home'); };
+      on('mr-home','click',home); on('mr-home2','click',home);
+      on('mr-weak','click',()=>{ cancelSeq(); go('weak'); });
+      on('mr-wrong','click',()=>{ mresAll=false; render(); });
+      on('mr-all','click',()=>{ mresAll=true; render(); });
+      each('.rev-listen',el=>playListening(mres.list[+el.dataset.i].q));
+    } else if(st.screen==='notebook'){
+      on('nb-back','click',()=>{ cancelSeq(); go('home'); });
+      on('nb-go','click',practiseMistakes);
+      on('nb-words','click',()=>startWords(lapsedWords().slice(0,settings.sessionSize)));
+      each('.nb-row',el=>{ cancelSeq(); nbOpen=nbOpen===el.dataset.id?null:el.dataset.id; render(); });
+      each('.rev-listen',el=>playListening(qById[el.dataset.i]));
+      each('.rev-play',el=>speak(WORDS[+el.dataset.i].k));
+    } else if(st.screen==='weak'){
+      on('wk-back','click',()=>go('home'));
+      on('wk-go','click',()=>openLesson($('wk-go').dataset.key,'weak'));
+      on('wk-save','click',saveRealScore);
+    } else if(st.screen==='about'){
+      on('ab-back','click',()=>go('home'));
     } else if(st.screen==='shadow'){
       on('sh-back','click',()=>{ stopShadow(); go('home'); });
       on('sh-tr','click',()=>{ sh.showReading=!sh.showReading; render(); });
@@ -905,7 +1772,17 @@
   }
 
   if(!WORDS.length){ $('app').innerHTML='<div style="padding:40px;text-align:center;color:#a79fb6;">ไม่พบข้อมูลคำศัพท์ (words.js)</div>'; }
-  else render();
+  else { restoreMock(); render(); }
+
+  // coming back to the app: deadlines are wall-clock, so check them at once; iOS may have paused speech
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.hidden) return;
+    try{ if(window.speechSynthesis) speechSynthesis.resume(); }catch(e){}
+    if(mk && mk.phase==='run'){ mockTick(); if(mk && mk.phase==='run' && m3.state!=='gate') keepAwake(true); }
+    else if(st.screen==='home') render();   // a new day changes the counts
+  });
+  // ask the browser not to evict our data
+  try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{}); }catch(e){}
 })();
 </script>
 <script>
